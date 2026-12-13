@@ -33,14 +33,14 @@ let theme: ThemeName = document.documentElement.dataset.theme === "ink" ? "ink" 
 // themes keep rising candles hollow so direction survives greyscale.
 const CHART_THEMES: Record<ThemeName, Theme> = {
   paper: {
-    background: "#ffffff", grid: "#eef2f7", text: "#16233a", textMuted: "#6b7a92", up: "#0a9d63", down: "#e0392b",
-    hollowUp: false, provisionalAlpha: 0.45, crosshair: "#4a5a75", axisBg: "#ffffff", accent: "#0b5cab",
-    warn: "#b26a00", onAccent: "#ffffff", labelBg: "#16233a", fontSize: 11,
+    background: "#ffffff", grid: "#eef0f5", text: "#0f172a", textMuted: "#64748b", up: "#16a34a", down: "#dc2626",
+    hollowUp: false, provisionalAlpha: 0.45, crosshair: "#475569", axisBg: "#ffffff", accent: "#c2410c",
+    warn: "#b26a00", onAccent: "#ffffff", labelBg: "#0f172a", fontSize: 11,
   },
   ink: {
-    background: "#0c1524", grid: "#1a2740", text: "#e6ecf5", textMuted: "#8496b3", up: "#2fd08a", down: "#ff6b5b",
-    hollowUp: false, provisionalAlpha: 0.5, crosshair: "#9fb0c8", axisBg: "#0c1524", accent: "#6fb6ff",
-    warn: "#f0b23e", onAccent: "#0c1524", labelBg: "#e6ecf5", fontSize: 11,
+    background: "#07090d", grid: "#141b2b", text: "#cbd5e1", textMuted: "#64748b", up: "#22c55e", down: "#ef4444",
+    hollowUp: false, provisionalAlpha: 0.5, crosshair: "#94a3b8", axisBg: "#07090d", accent: "#f97316",
+    warn: "#eab308", onAccent: "#07090d", labelBg: "#f1f5f9", fontSize: 11,
   },
 };
 const chart = createChart($("chart"), {
@@ -405,7 +405,7 @@ const themeButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-the
 function renderTheme() {
   document.documentElement.dataset.theme = theme;
   for (const b of themeButtons) b.setAttribute("aria-pressed", String(b.dataset.themeSet === theme));
-  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "ink" ? "#06203f" : "#032d60");
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", "#0c0f16");
   // Carry an explicit choice to the other demo pages.
   for (const a of document.querySelectorAll<HTMLAnchorElement>(".links a[href*='.html']")) {
     const url = new URL(a.href);

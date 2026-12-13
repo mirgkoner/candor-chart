@@ -3,29 +3,29 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-<meta name="theme-color" content="#032d60" />
+<meta name="theme-color" content="#0c0f16" />
 <title>Candor · live market chart</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23032d60'/%3E%3Cpath d='M26 7a13 13 0 1 0 0 18' fill='none' stroke='%2363efda' stroke-width='5'/%3E%3Cpath d='M14 13h5v9h-5zm8-3h5v8h-5z' fill='%23fff'/%3E%3C/svg%3E" />
 <script>
   // Theme before first paint: ?theme=ink|paper wins, otherwise the system preference.
   (function () {
     var t = new URLSearchParams(location.search).get("theme");
-    if (t !== "ink" && t !== "paper") t = matchMedia("(prefers-color-scheme: dark)").matches ? "ink" : "paper";
+    if (t !== "ink" && t !== "paper") t = "ink";
     document.documentElement.dataset.theme = t;
   })();
 </script>
 <style>
   :root {
-    --bg: #ffffff; --ink: #16233a; --muted: #5a6b85; --rule: #dbe2ec; --accent: #0b5cab;
-    --warn: #8a5700; --down: #c9281c; --up: #0a7d4d; --band: #032d60;
-    --text: "Segoe UI", "Helvetica Neue", Helvetica, Arial, sans-serif;
-    --mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
+    --bg: #ffffff; --ink: #0f172a; --muted: #55627a; --rule: #dfe4ee; --accent: #c2410c;
+    --warn: #8a5700; --down: #dc2626; --up: #15803d; --band: #0c0f16;
+    --text: "Sora", "Segoe UI", "Helvetica Neue", Helvetica, Arial, sans-serif;
+    --mono: "Space Mono", ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
     --tap: 40px;
     color-scheme: light;
   }
   :root[data-theme="ink"] {
-    --bg: #0c1524; --ink: #e6ecf5; --muted: #9fb0c8; --rule: #24344d; --accent: #6fb6ff;
-    --warn: #f0b23e; --down: #ff6b5b; --up: #2fd08a; --band: #06203f;
+    --bg: #07090d; --ink: #f1f5f9; --muted: #94a3b8; --rule: #1a2236; --accent: #f97316;
+    --warn: #eab308; --down: #ef4444; --up: #22c55e; --band: #0c0f16;
     color-scheme: dark;
   }
   * { box-sizing: border-box; }
@@ -52,7 +52,7 @@
     background: var(--band); color: #fff; }
   /* The header is a solid band. The page variables are redefined inside it, so every control
      in the band (select, text buttons, change figure) stays legible without its own rule. */
-  header { --ink: #ffffff; --muted: #b9c8e0; --rule: #44628f; --accent: #6fc3ff; --up: #6ee7a8; --down: #ffa195; --warn: #ffd27a; }
+  header { --ink: #f1f5f9; --muted: #94a3b8; --rule: #243048; --accent: #fb923c; --up: #4ade80; --down: #f87171; --warn: #fde047; border-bottom: 1px solid #1a2236; }
   header select option { color: #16233a; background: #fff; }
   h1 { display: flex; align-items: center; gap: 8px; font: italic 700 32px/1 Georgia, serif; letter-spacing: -.06em; margin: 0;
     padding-right: 22px; border-right: 1px solid var(--rule); }
@@ -103,8 +103,8 @@
     .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 8px 12px; }
     .tiles div:last-child { grid-column: span 2; }
   }
-  :root { --wash: #f4f8fc; --accent: #125ab4; }
-  :root[data-theme="ink"] { --wash: #101f34; }
+  :root { --wash: #f5f6f9; }
+  :root[data-theme="ink"] { --wash: #0c0f16; }
   .feed-strip { background: var(--wash); }
   .feed-strip b { font-weight: 600; }
   .feed-strip .bad, .warning { color: var(--warn); }
@@ -231,6 +231,9 @@
     body.embed { --tap: 30px; }
     body.embed #price { font-size: 17px; }
   }
+  /* Rounder controls and panels. */
+  button:not(.t), select, .wide, .tiles div, dialog { border-radius: 10px; }
+  .t { border-radius: 8px 8px 0 0; }
 </style>
 </head>
 <body>
@@ -250,8 +253,8 @@
     <div class="tools">
     <div class="group" id="tfs" role="group" aria-label="Timeframe"></div>
     <div class="group" role="group" aria-label="Moving averages">
-      <button class="t ema" data-ema="20" data-color="#e08a00" style="--c:#e08a00" aria-pressed="true" title="Exponential moving average, 20 bars">EMA 20</button>
-      <button class="t ema" data-ema="50" data-color="#7a4fd6" style="--c:#7a4fd6" aria-pressed="true" title="Exponential moving average, 50 bars">EMA 50</button>
+      <button class="t ema" data-ema="20" data-color="#06b6d4" style="--c:#06b6d4" aria-pressed="true" title="Exponential moving average, 20 bars">EMA 20</button>
+      <button class="t ema" data-ema="50" data-color="#a855f7" style="--c:#a855f7" aria-pressed="true" title="Exponential moving average, 50 bars">EMA 50</button>
     </div>
     <div class="group">
       <button class="t" id="fit" title="Fit as much history as possible">Fit</button>
