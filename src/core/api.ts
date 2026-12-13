@@ -89,6 +89,7 @@ export interface Engine extends GestureInput {
   setTheme(theme: ThemeInput): void;
   setAnchor(time: number | null): void;
   getAnchor(): number | null;
+  setCrosshair(time: number | null, price?: number): void;
   setHistory(bars: readonly Bar[]): void;
   mergeHistory(bars: readonly Bar[]): number;
   pushTick(tick: Tick): UpdateResult;

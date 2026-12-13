@@ -60,11 +60,13 @@ export interface Chart {
   gaps(): Gap[];
   /** Feed counters plus the open gaps, in one object. */
   integrity(): Integrity;
-  /** Measurement anchor (bar time, UTC seconds), or null to clear it. */
   /** Switch theme at runtime: "paper", "ink" or partial overrides. */
   setTheme(theme: ThemeInput): void;
+  /** Measurement anchor (bar time, UTC seconds), or null to clear it. */
   setAnchor(time: number | null): void;
   getAnchor(): number | null;
+  /** Show the crosshair at a bar time (and price), or hide it with null. For syncing charts. */
+  setCrosshair(time: number | null, price?: number): void;
   /** Plain-data description of what the chart currently shows (see the engine). */
   describe(): Description;
   on<K extends keyof ChartEvents>(event: K, cb: Listener<ChartEvents[K]>): () => void;
@@ -291,7 +293,8 @@ export function createChart(container: HTMLElement, options: ChartOptions): Char
   // ---- Input ---------------------------------------------------------------------------------
   // Pointer Events cover mouse, pen and touch with one code path.
   //  - one pointer: drag pans (engine.pointerDown/Move/Up)
-  //  - press and release without moving more than 4 px: engine.tap (sets the measure anchor)
+  //  - press and release without moving more than 4 px: engine.tap (sets the measure anchor);
+  //    on touch the crosshair also parks on the tapped candle
   //  - two touch pointers: pinch zoom around their midpoint; cancels the drag
   //  - touch long press (350 ms without moving): crosshair mode. Touch has no hover, so the
   //    finger becomes the hover pointer: moves are sent with buttons = 0 (inspect, not pan) until
@@ -414,11 +417,16 @@ export function createChart(container: HTMLElement, options: ChartOptions): Char
       const isTap = !cancelled && gesture.tapCandidate && Math.hypot(p.x - gesture.x, p.y - gesture.y) <= TAP_SLOP;
       if (isTap) engine.tap(gesture.x, gesture.y, e.shiftKey);
       if (e.pointerType === "touch") {
-        // No hover on touch: hide whatever crosshair the gesture showed.
-        engine.pointerLeave();
         crosshairMode = false;
-        if (isTap) detectDoubleTap(p, e.timeStamp);
-        else lastTap.t = 0;
+        if (isTap) {
+          // There is no hover on touch, so a tap parks the crosshair on that candle: inspecting
+          // a bar must not require a long press. It stays until the next gesture.
+          engine.pointerMove(gesture.x, gesture.y, 0);
+          detectDoubleTap(p, e.timeStamp);
+        } else {
+          engine.pointerLeave();
+          lastTap.t = 0;
+        }
       }
     }
     schedule();
@@ -539,6 +547,7 @@ export function createChart(container: HTMLElement, options: ChartOptions): Char
         wrapper.style.background = background;
       }, undefined),
     setAnchor: (time) => act(() => engine.setAnchor(time), undefined),
+    setCrosshair: (time, price) => act(() => engine.setCrosshair(time, price), undefined),
     getAnchor: () => (destroyed ? null : engine.getAnchor()),
     describe: () => (destroyed ? finalDescription! : engine.describe()),
     on: (event, cb) => (destroyed ? () => {} : engine.on(event, cb)),

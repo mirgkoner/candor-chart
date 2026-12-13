@@ -410,6 +410,16 @@ export class ChartEngine implements Engine {
     this.setAnchor(bars[i].time);
   }
 
+  /** Show the crosshair at a bar time, at `price` or at that bar's close. null hides it. */
+  setCrosshair(time: number | null, price?: number) {
+    const bars = this.bars();
+    if (time === null || !bars.length) return this.pointerLeave();
+    const i = lowerBound(bars, Math.floor(time / this.tf) * this.tf);
+    const ctx = this.context();
+    this.pointer = { x: ctx.x(i), y: ctx.y(price ?? bars[i].close) };
+    this.dirtyOverlay = true;
+  }
+
   /** Pin a measurement anchor at a bar time (any timeframe), or clear it with null. */
   setAnchor(time: number | null) {
     this.anchor = time;
@@ -789,7 +799,9 @@ export class ChartEngine implements Engine {
     }
 
     for (const o of this.overlays) o.overlay?.(ctx, out);
-    this.drawAnchor(ctx, out, inPlot ? idx : bars.length - 1);
+    // Measure to the hovered bar; when the pointer rests on the anchor itself, to the live bar.
+    const anchorIdx = this.anchor === null ? -1 : lowerBound(bars, Math.floor(this.anchor / this.tf) * this.tf);
+    this.drawAnchor(ctx, out, inPlot && idx !== anchorIdx ? idx : bars.length - 1);
 
     if (inPlot && p) {
       // Snap the vertical line to the bar centre; keep the horizontal line on the pointer.
