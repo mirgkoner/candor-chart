@@ -171,15 +171,16 @@ export class ChartEngine implements Engine {
     const anchorIdx = Math.max(0, Math.min(before.length - 1, Math.round(this.view.rightIndex)));
     const anchorTime = before[anchorIdx]?.time;
     const frac = this.view.rightIndex - anchorIdx;
+    const countBefore = before.length;
+    const lastBefore = before[countBefore - 1]?.time ?? -Infinity;
     change();
     const after = this.bars();
     if (following) {
-      const offset = this.view.rightIndex - (before.length - 1);
+      const offset = this.view.rightIndex - (countBefore - 1);
       this.view = { ...this.view, rightIndex: after.length - 1 + offset };
       this.newBarsWhileAway = 0;
     } else if (anchorTime !== undefined) {
       this.view = { ...this.view, rightIndex: lowerBound(after, anchorTime) + frac };
-      const lastBefore = before[before.length - 1]?.time ?? -Infinity;
       if (after.length && after[after.length - 1].time > lastBefore) this.newBarsWhileAway += after.length - lowerBound(after, lastBefore) - 1;
     }
   }

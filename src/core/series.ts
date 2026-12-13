@@ -6,7 +6,8 @@ import type { Bar, FeedStats, Gap, Tick, Time, UpdateResult } from "./types.js";
 
 export const align = (t: number, interval: number): Time => Math.floor(t / interval) * interval;
 
-const RECENT_TICKS = 64;
+/** How many recent tick ids we remember for duplicate detection (~17 min at 1 event/s). */
+const RECENT_TICKS = 1024;
 
 /**
  * One symbol at one base interval.
@@ -20,6 +21,8 @@ const RECENT_TICKS = 64;
  *    open only if it is the earliest. So out-of-order ticks inside a bar, and late ticks for a
  *    bar that already closed but is still provisional, end up in the same place.
  * 3. A tick for a final bar is rejected as `late`: history is the truth for that bar.
+ *    A late tick for a slot with no bar inserts a provisional bar (drawn as unconfirmed), so the
+ *    result never depends on which bar received ticks first.
  *    Exception: the newest bar. History often includes the bar that is still forming, so ticks
  *    keep updating it and it goes back to provisional.
  * 4. A tick identical to a recent one (same seq, or same time and price) is rejected as `duplicate`.
@@ -27,17 +30,24 @@ const RECENT_TICKS = 64;
  *    as explicit missing slots (`gaps()`), never filled with invented flat bars, until history
  *    fills them.
  */
+/** Order of ticks inside a bar: time, then seq, then price (so even exact ties are deterministic). */
+type TickKey = { t: number; s: number; p: number };
+const before = (a: TickKey, b: TickKey) => a.t !== b.t ? a.t < b.t : a.s !== b.s ? a.s < b.s : a.p < b.p;
+
+/** Bars whose tick span we keep. Older provisional bars beyond this are forgotten oldest first. */
+const MAX_SPANS = 5000;
+
 export class Series {
   readonly interval: number;
   private bars: Bar[] = [];
-  /** Bars with time <= confirmedUntil came from authoritative history. */
-  private confirmedUntil: Time = -Infinity;
-  /** Earliest and latest tick time merged into each provisional bar. */
-  private tickSpan = new Map<Time, { first: number; last: number }>();
+  /** Times of bars that came from authoritative history and have not been touched by ticks since. */
+  private confirmed = new Set<Time>();
+  /** Earliest and latest tick merged into each provisional bar (open and close owners). */
+  private spans = new Map<Time, { first: TickKey; last: TickKey }>();
   private recent: string[] = [];
   private recentSet = new Set<string>();
   private _version = 0;
-  private _historyVersion = 0;
+  private _structVersion = 0;
   readonly stats: FeedStats = { applied: 0, duplicates: 0, late: 0, invalid: 0, revised: 0, gapsDetected: 0, gapsFilled: 0 };
 
   constructor(interval: number) {
@@ -49,9 +59,12 @@ export class Series {
   get version() {
     return this._version;
   }
-  /** Increments only when history is set or merged (bars may change anywhere, not just at the end). */
+  /**
+   * Increments when anything other than the newest bar changes (history, backfill, revisions,
+   * inserted bars). Derived views use it to decide between a full and an incremental rebuild.
+   */
   get historyVersion() {
-    return this._historyVersion;
+    return this._structVersion;
   }
   get length() {
     return this.bars.length;
@@ -68,7 +81,7 @@ export class Series {
   }
   isConfirmed(i: number) {
     const b = this.bars[i];
-    return !!b && b.time <= this.confirmedUntil;
+    return !!b && this.confirmed.has(b.time);
   }
 
   /** Index of the bar with this exact time, or -1. */
@@ -92,16 +105,17 @@ export class Series {
   /** Replace everything with history. Bars are sorted, aligned and de-duplicated (last wins). */
   setHistory(history: readonly Bar[]) {
     this.bars = normalize(history, this.interval);
-    this.confirmedUntil = this.bars.length ? this.bars[this.bars.length - 1].time : -Infinity;
-    this.tickSpan.clear();
+    this.confirmed = new Set(this.bars.map((b) => b.time));
+    this.spans.clear();
     this.recent = [];
     this.recentSet.clear();
     this._version++;
-    this._historyVersion++;
+    this._structVersion++;
   }
 
   /**
    * Merge authoritative bars (backfill after a reconnect, or older pages when scrolling left).
+   * Only the bars actually received become final; stream-built bars around them stay provisional.
    * Returns how many bars were inserted into missing slots.
    */
   mergeHistory(history: readonly Bar[]): number {
@@ -113,16 +127,14 @@ export class Series {
     for (const b of incoming) {
       if (!byTime.has(b.time)) inserted++;
       byTime.set(b.time, b);
+      this.confirmed.add(b.time);
+      this.spans.delete(b.time);
     }
     this.bars = [...byTime.values()].sort((a, b) => a.time - b.time);
-    const newestIncoming = incoming[incoming.length - 1].time;
-    // The newest bar may still be forming; history only confirms bars it fully covers.
-    this.confirmedUntil = Math.max(this.confirmedUntil, newestIncoming);
     const filled = gapsBefore - this.gaps().length;
     if (filled > 0) this.stats.gapsFilled += filled;
-    for (const b of incoming) this.tickSpan.delete(b.time);
     this._version++;
-    this._historyVersion++;
+    this._structVersion++;
     return inserted;
   }
 
@@ -134,6 +146,7 @@ export class Series {
     if (!last || t > last.time) return this.append({ ...bar, time: t });
     if (t === last.time) {
       this.bars[this.bars.length - 1] = { ...bar, time: t };
+      this.confirmed.delete(t);
       return this.applied({ kind: "replaced", index: this.bars.length - 1 });
     }
     return this.reject("late", `bar ${t} is older than the newest bar ${last.time}`);
@@ -147,53 +160,66 @@ export class Series {
     if (this.recentSet.has(key)) return this.reject("duplicate", key);
 
     const t = align(tick.time, this.interval);
+    const k: TickKey = { t: tick.time, s: tick.seq ?? 0, p: tick.price };
     const last = this.last();
     const vol = tick.volume ?? 0;
+    const fresh = (): Bar => ({ time: t, open: tick.price, high: tick.price, low: tick.price, close: tick.price, volume: vol });
 
     if (!last || t > last.time) {
       this.remember(key);
-      this.tickSpan.set(t, { first: tick.time, last: tick.time });
-      this.prune();
-      return this.append({ time: t, open: tick.price, high: tick.price, low: tick.price, close: tick.price, volume: vol });
+      this.setSpan(t, { first: k, last: k });
+      return this.append(fresh());
     }
 
-    const i = this.indexOf(t);
-    const isNewest = i === this.bars.length - 1;
+    let i = this.indexOf(t);
     if (i < 0) {
-      // A late tick for a slot inside a gap: we never saw that bar, so we don't invent it from one price.
-      return this.reject("late", `tick at ${tick.time} falls in a missing bar ${t}; waiting for history`);
+      // A late tick for a slot with no bar (inside a gap, or before the first bar). We insert a
+      // provisional bar so the result doesn't depend on arrival order; it is drawn as unconfirmed
+      // and history replaces it when it arrives.
+      this.remember(key);
+      i = this.lowerBound(t);
+      this.bars.splice(i, 0, fresh());
+      this.setSpan(t, { first: k, last: k });
+      this._structVersion++;
+      return this.applied({ kind: "inserted", index: i });
     }
-    if (!isNewest && this.isConfirmed(i)) {
+    const isNewest = i === this.bars.length - 1;
+    if (!isNewest && this.confirmed.has(t)) {
       return this.reject("late", `tick at ${tick.time} belongs to bar ${t}, already final from history`);
     }
     this.remember(key);
-    // Bars from history have no tick span: their open stays, and any tick may move close.
-    const span = this.tickSpan.get(t) ?? { first: -Infinity, last: -Infinity };
+    // A bar from history has no span: its open stays and any tick may move its close.
+    const span = this.spans.get(t) ?? { first: { t: -Infinity, s: 0, p: 0 }, last: { t: -Infinity, s: 0, p: 0 } };
     // Copy-on-write so anyone holding the old object sees a consistent snapshot.
     const b = { ...this.bars[i] };
     b.high = Math.max(b.high, tick.price);
     b.low = Math.min(b.low, tick.price);
     b.volume += vol;
-    if (tick.time >= span.last) {
+    if (!before(k, span.last)) {
       b.close = tick.price;
-      span.last = tick.time;
+      span.last = k;
     }
-    if (tick.time < span.first) {
+    if (before(k, span.first)) {
       b.open = tick.price;
-      span.first = tick.time;
+      span.first = k;
     }
-    this.tickSpan.set(t, span);
+    this.setSpan(t, span);
     this.bars[i] = b;
-    // A tick touching the newest confirmed bar means it is still forming: back to provisional.
-    if (b.time <= this.confirmedUntil) this.confirmedUntil = b.time - this.interval;
-    if (!isNewest) this.stats.revised++;
-    return this.applied({ kind: isNewest ? "updated" : "revised", index: i });
+    // A tick touching a confirmed newest bar means it is still forming: back to provisional.
+    this.confirmed.delete(t);
+    if (isNewest) return this.applied({ kind: "updated", index: i });
+    this.stats.revised++;
+    this._structVersion++;
+    return this.applied({ kind: "revised", index: i });
   }
 
-  /** Tick spans are only needed for provisional bars; drop the rest to bound memory. */
-  private prune() {
-    if (this.tickSpan.size < 512) return;
-    for (const t of this.tickSpan.keys()) if (t <= this.confirmedUntil || this.tickSpan.size > 256) this.tickSpan.delete(t);
+  /** Spans are only needed for provisional bars; bound them, forgetting the oldest first. */
+  private setSpan(t: Time, span: { first: TickKey; last: TickKey }) {
+    this.spans.set(t, span);
+    if (this.spans.size > MAX_SPANS) {
+      const oldest = [...this.spans.keys()].sort((a, b) => a - b).slice(0, this.spans.size - MAX_SPANS);
+      for (const o of oldest) this.spans.delete(o);
+    }
   }
 
   /** Missing bar slots between consecutive bars. */

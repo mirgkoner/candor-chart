@@ -71,7 +71,8 @@ export class TimeframeView {
     if (incremental) {
       const from = s.lowerBound(lastBucket.time);
       const tail = aggregate(s, this.interval, from);
-      this.bars.splice(this.bars.length - 1, 1, ...tail);
+      // New array on every change: callers holding the previous one keep a consistent snapshot.
+      this.bars = this.bars.slice(0, -1).concat(tail);
     } else {
       this.bars = aggregate(s, this.interval);
     }

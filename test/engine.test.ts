@@ -1,0 +1,253 @@
+// ChartEngine: layout, view anchoring under data changes, lifecycle and a golden display list.
+
+import { test, describe } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import { ChartEngine, DEFAULT_THEME } from "../src/core/engine.js";
+import type { Prim, Scene } from "../src/core/scene.js";
+import type { Gap } from "../src/core/types.js";
+import { T0, makeBars, measureText } from "./helpers.js";
+
+const I = 60;
+const W = 800;
+const H = 400;
+
+function engine(nBars = 500) {
+  const e = new ChartEngine({ interval: I, timeframes: [I, 5 * I, 60 * I], measureText });
+  e.setSize(W, H);
+  e.setHistory(makeBars(nBars, I, 1));
+  e.render();
+  return e;
+}
+
+/** Fills used for candle bodies (confirmed and provisional, up and down). Volume bars use other fills. */
+const alpha = Math.round(DEFAULT_THEME.provisionalAlpha * 255).toString(16).padStart(2, "0");
+const BODY_FILLS = new Set([DEFAULT_THEME.up, DEFAULT_THEME.down, DEFAULT_THEME.up + alpha, DEFAULT_THEME.down + alpha]);
+
+function candleBodies(scene: Scene): number[][] {
+  const out: number[][] = [];
+  for (const p of scene.main) {
+    if (p.t !== "rects" || !BODY_FILLS.has(p.fill)) continue;
+    for (let i = 0; i < p.data.length; i += 4) out.push([p.data[i], p.data[i + 1], p.data[i + 2], p.data[i + 3]]);
+  }
+  return out;
+}
+
+/** Fractional bar index at a given x, recovered from the engine's own x() mapping. */
+function indexAtX(e: ChartEngine, x: number) {
+  const ctx = e.context();
+  const x0 = ctx.x(0);
+  return (x - x0) / (ctx.x(1) - x0);
+}
+
+function timeAtCentre(e: ChartEngine) {
+  const ctx = e.context();
+  const i = Math.round(indexAtX(e, ctx.width / 2));
+  return ctx.bars[Math.max(0, Math.min(ctx.bars.length - 1, i))].time;
+}
+
+/** Drag the plot to the right, which scrolls back in time. */
+function panToPast(e: ChartEngine, px: number) {
+  e.pointerDown(100, 150);
+  e.pointerMove(100 + px, 150, 1);
+  e.pointerUp();
+  e.render();
+}
+
+const xOfTime = (e: ChartEngine, time: number) => {
+  const ctx = e.context();
+  const i = ctx.bars.findIndex((b) => b.time === time);
+  assert.ok(i >= 0, `bar ${time} not found`);
+  return ctx.x(i);
+};
+
+describe("ChartEngine layout", () => {
+  test("candle rects only cover the visible bars", () => {
+    const e = engine(500);
+    const scene = e.render();
+    const ctx = e.context();
+    const bodies = candleBodies(scene);
+    const visible = ctx.to - ctx.from + 1;
+    assert.ok(visible > 10 && visible < 500, `visible ${visible}`);
+    assert.equal(bodies.length, visible);
+    for (const [x, , w] of bodies) assert.ok(x + w >= -ctx.spacing && x <= ctx.width + ctx.spacing, `rect at ${x} outside plot`);
+  });
+
+  test("render() without a size draws nothing", () => {
+    const e = new ChartEngine({ interval: I, measureText });
+    e.setHistory(makeBars(10, I));
+    assert.deepEqual(e.render(), { main: [], overlay: [] });
+  });
+});
+
+describe("ChartEngine view anchoring", () => {
+  test("looking at the past: ticks that open new bars do not move the view", () => {
+    const e = engine(500);
+    panToPast(e, 400);
+    const before = e.context();
+    // ctx.bars is the engine's live array (updated in place), so copy what we compare later.
+    const nBefore = before.bars.length;
+    const firstTime = before.bars[before.from].time;
+    const probe = before.bars[before.from + 5].time;
+    const probeX = xOfTime(e, probe);
+    let t = before.bars[before.bars.length - 1].time + I + 1;
+    for (let k = 0; k < 20; k++, t += I) assert.equal(e.pushTick({ time: t, price: 100 }).kind, "appended");
+    e.render();
+    const after = e.context();
+    assert.equal(after.bars.length, nBefore + 20);
+    assert.equal(after.bars[after.from].time, firstTime);
+    assert.equal(xOfTime(e, probe), probeX);
+  });
+
+  test(
+    "following live: a new bar scrolls the view by one bar",
+    {},
+    () => {
+    const e = engine(500);
+    const before = e.context();
+    const last = before.bars[before.bars.length - 1];
+    const lastX = before.x(before.bars.length - 1);
+    e.pushTick({ time: last.time + I + 1, price: 100 });
+    e.render();
+    const after = e.context();
+    assert.equal(after.x(after.bars.length - 1), lastX, "newest bar stays where the newest bar was");
+    assert.equal(xOfTime(e, last.time), lastX - after.spacing);
+  },
+  );
+
+  test("mergeHistory with older bars does not move what is on screen (looking at the past)", () => {
+    const e = engine(500);
+    panToPast(e, 300);
+    const before = e.context();
+    const probe = before.bars[Math.floor((before.from + before.to) / 2)].time;
+    const probeX = xOfTime(e, probe);
+    const firstTime = before.bars[before.from].time;
+    assert.equal(e.mergeHistory(makeBars(200, I, 7, T0 - 200 * I)), 200);
+    e.render();
+    const after = e.context();
+    assert.equal(after.bars.length, 700);
+    close(xOfTime(e, probe), probeX);
+    assert.equal(after.bars[after.from].time, firstTime);
+  });
+
+  test("mergeHistory with older bars keeps a live view on the newest bar", () => {
+    const e = engine(500);
+    const before = e.context();
+    const lastX = before.x(before.bars.length - 1);
+    e.mergeHistory(makeBars(200, I, 7, T0 - 200 * I));
+    e.render();
+    const after = e.context();
+    assert.equal(after.x(after.bars.length - 1), lastX);
+  });
+
+  test("setTimeframe keeps roughly the same time at the centre", () => {
+    const e = engine(6000);
+    panToPast(e, 3000); // far enough back that the newest bar is off screen at 5m too
+    const t1 = timeAtCentre(e);
+    e.setTimeframe(300);
+    e.render();
+    const t5 = timeAtCentre(e);
+    assert.ok(Math.abs(t5 - t1) <= 2 * 300, `1m -> 5m: centre moved from ${t1} to ${t5}`);
+    e.setTimeframe(60);
+    e.render();
+    const back = timeAtCentre(e);
+    assert.ok(Math.abs(back - t1) <= 2 * 300, `5m -> 1m: centre moved from ${t1} to ${back}`);
+  });
+
+  test("setTimeframe while following live stays live", () => {
+    const e = engine(2000);
+    e.setTimeframe(300);
+    e.render();
+    const ctx = e.context();
+    assert.equal(ctx.to, ctx.bars.length - 1);
+    assert.throws(() => e.setTimeframe(120), /not one of/);
+  });
+});
+
+describe("ChartEngine events and lifecycle", () => {
+  test("gap event on a jump", () => {
+    const e = engine(50);
+    const gaps: Gap[] = [];
+    e.on("gap", (g) => gaps.push(g));
+    const last = e.context().bars.at(-1)!.time;
+    e.pushTick({ time: last + 4 * I + 1, price: 100 });
+    assert.deepEqual(gaps, [{ from: last + I, to: last + 3 * I, bars: 3 }]);
+    assert.deepEqual(e.gaps(), gaps);
+  });
+
+  test("destroy() leaves no listeners and rejects further data", () => {
+    const e = engine(50);
+    const off = e.on("update", () => {});
+    e.on("crosshair", () => {});
+    e.on("gap", () => {});
+    e.on("needHistory", () => {});
+    assert.equal(e.listenerCount(), 4);
+    off();
+    assert.equal(e.listenerCount(), 3);
+    e.destroy();
+    assert.equal(e.listenerCount(), 0);
+    const r = e.pushTick({ time: T0 + 1e6, price: 1 });
+    assert.equal(r.kind, "rejected");
+  });
+});
+
+// ---------------------------------------------------------------- golden display list
+
+/**
+ * GOLDEN CONTRACT. test/golden/scene.json is the display list the core produces for a fixed input
+ * (300 history bars, a few live ticks including a gap and provisional bars, a hovered pointer, 800x400,
+ * text measured as `text.length * size * 0.6`). It is the reference for the Flutter port: a Dart
+ * engine fed the same input must produce the same prims, in the same order, with numbers equal after
+ * rounding to 4 decimals. Any change to it is a visible rendering change and must be deliberate:
+ * delete the file (or run with UPDATE_GOLDEN=1) to regenerate it, and review the diff.
+ */
+const GOLDEN = fileURLToPath(new URL("./golden/scene.json", import.meta.url));
+
+function goldenScene(): Scene {
+  const e = new ChartEngine({ interval: I, timeframes: [I, 5 * I], measureText });
+  e.setSize(W, H);
+  e.setHistory(makeBars(300, I, 1));
+  const last = makeBars(300, I, 1)[299];
+  e.pushTick({ time: last.time + 10, price: last.close + 0.5, volume: 10, seq: 1 });
+  e.pushTick({ time: last.time + I + 5, price: last.close + 1, volume: 20, seq: 2 });
+  e.pushTick({ time: last.time + 4 * I + 5, price: last.close - 1, volume: 5, seq: 3 }); // 2-bar gap
+  // Pin the view explicitly so the golden does not depend on how keepAnchor scrolls while live.
+  e.scrollToLive();
+  e.pointerMove(400, 200, 0);
+  return e.render();
+}
+
+const round = (n: number) => Math.round(n * 1e4) / 1e4 + 0; // + 0 turns -0 into 0
+function normalize(scene: Scene): unknown {
+  return JSON.parse(JSON.stringify(scene, (_k, v) => (typeof v === "number" ? round(v) : ArrayBuffer.isView(v) ? Array.from(v as Float32Array).map(round) : v)));
+}
+function serialize(scene: unknown): string {
+  const s = scene as { main: Prim[]; overlay: Prim[] };
+  const list = (ps: Prim[]) => "[\n" + ps.map((p) => "    " + JSON.stringify(p)).join(",\n") + "\n  ]";
+  return `{\n  "main": ${list(s.main)},\n  "overlay": ${list(s.overlay)}\n}\n`;
+}
+
+describe("ChartEngine render determinism", () => {
+  test("same state gives the same display list", () => {
+    const a = normalize(goldenScene());
+    const b = normalize(goldenScene());
+    assert.deepEqual(a, b);
+    const e = engine(300);
+    assert.equal(JSON.stringify(normalize(e.render())), JSON.stringify(normalize(e.render())));
+  });
+
+  test("display list matches the golden (contract for the Flutter port)", () => {
+    const scene = normalize(goldenScene());
+    if (!existsSync(GOLDEN) || process.env.UPDATE_GOLDEN) {
+      mkdirSync(dirname(GOLDEN), { recursive: true });
+      writeFileSync(GOLDEN, serialize(scene));
+    }
+    assert.deepEqual(scene, JSON.parse(readFileSync(GOLDEN, "utf8")));
+  });
+});
+
+function close(a: number, b: number, eps = 1e-6) {
+  assert.ok(Math.abs(a - b) <= eps, `${a} != ${b}`);
+}
