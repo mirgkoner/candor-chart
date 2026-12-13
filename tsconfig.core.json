@@ -1,0 +1,15 @@
+{
+  "//": "Proves the core is platform-free: no DOM lib, no Node types. If core code touches a browser API, this fails.",
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "noUnusedLocals": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "lib": ["ES2022"],
+    "types": []
+  },
+  "include": ["src/core"]
+}
