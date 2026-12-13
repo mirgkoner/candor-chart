@@ -32,3 +32,36 @@ export function installTiles(chart: Chart, format: (price: number) => string) {
     },
   });
 }
+
+/**
+ * Change over the last 5m, 1h, 4h... next to each timeframe button. Read from the bars the chart
+ * is showing, so a period shorter than the current candle has no figure: one 4h candle cannot say
+ * what the last 5 minutes did.
+ */
+export function installPeriodChanges(chart: Chart, buttons: HTMLElement) {
+  chart.addOverlay({
+    above(ctx) {
+      const bars = ctx.bars;
+      const last = bars[bars.length - 1];
+      for (const b of buttons.querySelectorAll<HTMLButtonElement>("button[data-tf]")) {
+        const out = b.querySelector("small")!;
+        const period = Number(b.dataset.tf);
+        let text = "";
+        let tone = "";
+        if (last && period >= ctx.interval) {
+          const start = last.time + ctx.interval - period;
+          let i = bars.length - 1;
+          while (i > 0 && bars[i - 1].time >= start) i--;
+          // Only when the loaded history reaches back that far.
+          if (bars[i].time <= start || i > 0) {
+            const pct = ((last.close - bars[i].open) / bars[i].open) * 100;
+            text = (pct > 0 ? "+" : pct < 0 ? "−" : "") + Math.abs(pct).toFixed(2) + "%";
+            tone = pct > 0 ? "up" : pct < 0 ? "down" : "";
+          }
+        }
+        if (out.textContent !== text) out.textContent = text;
+        if (out.dataset.tone !== tone) out.dataset.tone = tone;
+      }
+    },
+  });
+}

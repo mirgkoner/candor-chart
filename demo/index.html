@@ -80,6 +80,10 @@
   .tools { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; padding: 12px 18px 4px; }
   .group { display: flex; align-items: center; gap: 2px; }
   #view { margin-left: auto; }
+  #chart { position: relative; }
+  .pulse { position: absolute; left: -9px; top: -9px; width: 18px; height: 18px; border-radius: 50%; border: 1.5px solid var(--accent); opacity: 0; pointer-events: none; z-index: 2; }
+  .pulse.on { animation: pulse 420ms ease-out; }
+  @keyframes pulse { from { opacity: .9; scale: .35; } to { opacity: 0; scale: 1.25; } }
   #tour { display: flex; align-items: center; gap: 4px; margin: 0 0 12px; padding: 4px 4px 4px 10px; border: 1px solid var(--rule); border-radius: 15px; background: var(--wash); font: 12px var(--mono); color: var(--muted); }
   #tour span { margin-right: auto; white-space: nowrap; }
   #tour button { font: 600 12px var(--text); padding: 5px 8px; border-radius: 11px; border: 0; background: transparent; color: var(--ink); cursor: pointer; white-space: nowrap; }
@@ -279,6 +283,11 @@
   }
   @media (max-width: 639px) { #tfs { width: 100%; } #tfs .t { flex: 1; } }
   @media (max-width: 355px) { .t.ema::before { width: 8px; } #averages { gap: 3px; } }
+  /* Change over each period, next to its timeframe button. Hidden where the row is tight. */
+  #tfs small { font: 600 10px/1 var(--mono); color: var(--muted); }
+  #tfs small:empty { display: none; }
+  #tfs small[data-tone="up"] { color: var(--up); } #tfs small[data-tone="down"] { color: var(--down); }
+  @media (max-width: 1100px) { #tfs small { display: none; } }
 </style>
 </head>
 <body>
