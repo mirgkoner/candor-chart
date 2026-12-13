@@ -2,6 +2,7 @@
 // this file only decides what to do with ticks and connection events (buffer, backfill, page left).
 import { createChart, ema, type Bar, type Gap, type Theme, type ThemeName, type UpdateResult } from "../src/index.js";
 import { FeedClient, type ChaosSettings, type FeedTick } from "./feed-client.js";
+import { installInspector, installReplay } from "./insights.js";
 
 const BASE = 60;
 const TIMEFRAMES: [string, number][] = [["1m", 60], ["5m", 300], ["15m", 900], ["30m", 1800], ["1h", 3600], ["2h", 7200], ["4h", 14400]];
@@ -41,7 +42,10 @@ const CHART_THEMES: Record<ThemeName, Theme> = {
     warn: "#f0b23e", onAccent: "#0c1524", labelBg: "#e6ecf5", fontSize: 11,
   },
 };
-const chart = createChart($("chart"), { interval: BASE, timeframes: TIMEFRAMES.map(([, s]) => s), theme: CHART_THEMES[theme] });
+const chart = createChart($("chart"), {
+  interval: BASE, timeframes: TIMEFRAMES.map(([, s]) => s), theme: CHART_THEMES[theme],
+  touchScroll: !document.body.classList.contains("embed") && matchMedia("(max-width: 999px)").matches ? "page" : "chart",
+});
 
 // ---------------------------------------------------------------- state
 
@@ -50,6 +54,7 @@ let symbol = params.get("symbol") ?? "BTC/USD";
 let generation = 0;
 /** While history is loading, ticks wait here so none are lost and none land before setHistory. */
 let buffer: FeedTick[] | null = [];
+let snapshotSeq = 0;
 /** Newest bar time we know about (history or ticks), for the reconnect backfill. */
 let lastBarTime = 0;
 let olderLoading = false;
@@ -74,13 +79,14 @@ interface HistoryPage {
   more: boolean;
   source?: string;
   /** Open time of the newest closed bar the server has checked against upstream history. */
-  reconciledThrough?: number;
+  reconciledThrough: number | null;
+  snapshotSeq?: number;
 }
 
 async function fetchHistory(q: Record<string, string | number | undefined>): Promise<HistoryPage> {
   const p = new URLSearchParams({ symbol, interval: "1min" });
   for (const [k, v] of Object.entries(q)) if (v != null) p.set(k, String(v));
-  const res = await fetch(`/api/history?${p}`);
+  const res = await fetch(`/api/history?${p}`, { signal: AbortSignal.timeout(20_000) });
   if (!res.ok) throw new Error(`history ${res.status}: ${(await res.json().catch(() => ({}))).error ?? res.statusText}`);
   return res.json();
 }
@@ -91,6 +97,13 @@ async function loadSymbol(next: string) {
   const gen = ++generation;
   heldGaps.clear();
   buffer = [];
+  snapshotSeq = 0;
+  lastTickAt = 0;
+  tickDelayMs = null;
+  tickTimes.length = 0;
+  feedSource = "";
+  $("simulated").hidden = true;
+  chart.setHistory([]);
   lastBarTime = 0;
   olderExhausted = olderLoading = false;
   loadedBars = confirmedThrough = 0;
@@ -107,12 +120,9 @@ async function loadSymbol(next: string) {
       const h = await fetchHistory({ outputsize: FIRST_PAGE });
       if (gen !== generation) return;
       setSource(h.source);
-      // Bars the server built from its own stream and has not yet checked against upstream
-      // history go in as live bars, so the chart draws them as unconfirmed.
-      const through = h.reconciledThrough ?? Infinity;
-      chart.setHistory(h.bars.filter((b) => b.time <= through));
-      for (const b of h.bars) if (b.time > through) chart.pushBar(b);
-      confirmedThrough = Math.min(through, h.bars.at(-1)?.time ?? 0);
+      snapshotSeq = h.snapshotSeq ?? 0;
+      chart.setHistory(h.bars, h.reconciledThrough);
+      confirmedThrough = h.reconciledThrough ?? 0;
       loadedBars = h.bars.length;
       noteBars(h.bars);
       scheduleConfirm(untilNextConfirm());
@@ -144,10 +154,15 @@ async function backfill(reason: string) {
     const h = await fetchHistory({ start_date: lastBarTime, outputsize: 5000 });
     if (gen !== generation) return;
     // Ticks are held in the buffer meanwhile, so the forming bar can be merged too.
-    const n = chart.mergeHistory(h.bars);
+    if (h.source && h.source !== feedSource) return void loadSymbol(symbol);
+    snapshotSeq = h.snapshotSeq ?? 0;
+    const n = chart.mergeHistory(h.bars, h.reconciledThrough);
     noteBars(h.bars);
+    lastPrice = chart.describe().last?.close ?? null;
+    renderQuote();
+    scheduleConfirm(untilNextConfirm());
     backfilledBars += h.bars.length;
-    log(`${reason}: backfilled ${h.bars.length} bars (${n} new or changed)`, "ok");
+    log(`${reason}: backfilled ${h.bars.length} bar${h.bars.length === 1 ? "" : "s"} (${n} inserted)`, "ok");
   } catch (e) {
     log(`backfill failed: ${(e as Error).message}`, "warn");
   } finally {
@@ -167,13 +182,15 @@ async function fillGap(g: Gap) {
     // merging it here (no tick buffer) could overwrite a tick that arrived a moment ago.
     const h = await fetchHistory({ start_date: g.from - BASE, end_date: g.to, outputsize: Math.min(5000, g.bars + 2) });
     if (gen !== generation) return;
-    chart.mergeHistory(closedOnly(h.bars));
+    chart.mergeHistory(closedOnly(h.bars), h.reconciledThrough);
     backfilledBars += h.bars.length;
     const left = chart.gaps().filter((x) => x.from <= g.to && x.to >= g.from).length;
     log(left ? `gap at ${fmtTime(g.from)}: history has no bar there yet, so it stays marked; the next confirmation fills it if the bar exists` : `gap at ${fmtTime(g.from)} filled from history`, left ? "warn" : "ok");
   } catch (e) {
-    gapRequests.delete(key);
+    if (gen !== generation) return;
     log(`gap fill failed: ${(e as Error).message}`, "warn");
+  } finally {
+    if (gen === generation) gapRequests.delete(key);
   }
 }
 
@@ -192,9 +209,9 @@ async function loadOlder(before: number, attempt = 0) {
   const gen = generation;
   let retry = false;
   try {
-    const h = await fetchHistory({ end_date: before - 1, outputsize: OLDER_PAGE });
+    const h = await fetchHistory({ end_date: before - 1, outputsize: Math.min(OLDER_PAGE, MAX_BASE_BARS - loadedBars) });
     if (gen !== generation) return;
-    const n = chart.mergeHistory(h.bars);
+    const n = chart.mergeHistory(h.bars, h.reconciledThrough);
     loadedBars += n;
     if (!h.more || n === 0) olderExhausted = true;
     log(`loaded ${num(h.bars.length)} older bars${olderExhausted ? " (start of history)" : ""}`, "ok");
@@ -213,7 +230,7 @@ async function loadOlder(before: number, attempt = 0) {
 
 /** History bars that are safe to merge without holding ticks: everything before the current minute. */
 function closedOnly(bars: readonly Bar[]) {
-  const forming = Math.floor(Date.now() / 1000 / BASE) * BASE;
+  const forming = Math.floor((Date.now() + feed.clockOffsetMs) / 1000 / BASE) * BASE;
   return bars.filter((b) => b.time < forming);
 }
 
@@ -221,7 +238,7 @@ function closedOnly(bars: readonly Bar[]) {
 // has reconciled that minute with Twelve Data's REST history and we merge that bar in.
 /** Time left until the relay's next reconciliation has landed (45 s into the wall-clock minute). */
 function untilNextConfirm(): number {
-  const intoMinute = Date.now() % 60_000;
+  const intoMinute = (Date.now() + feed.clockOffsetMs) % 60_000;
   return (CONFIRM_DELAY_MS - intoMinute + 60_000) % 60_000 || 60_000;
 }
 function scheduleConfirm(ms: number) {
@@ -231,7 +248,8 @@ function scheduleConfirm(ms: number) {
 
 async function confirmClosedBars() {
   const newestClosed = lastBarTime - BASE;
-  if (buffer || !confirmedThrough || newestClosed <= confirmedThrough) return;
+  if (!confirmedThrough || newestClosed <= confirmedThrough) return;
+  if (buffer) return scheduleConfirm(CONFIRM_RETRY_MS);
   const gen = generation;
   try {
     const h = await fetchHistory({ start_date: confirmedThrough + BASE, outputsize: 500 });
@@ -241,7 +259,7 @@ async function confirmClosedBars() {
     const held = (t: number) => [...heldGaps].some((g) => t >= g.from && t <= g.to);
     const final = closedOnly(h.bars).filter((b) => b.time <= through && !held(b.time));
     if (final.length) {
-      chart.mergeHistory(final);
+      chart.mergeHistory(final, through);
       confirmedThrough = Math.max(confirmedThrough, final.at(-1)!.time);
     }
   } catch {
@@ -264,6 +282,8 @@ function flushBuffer() {
 }
 
 function applyTick(t: FeedTick) {
+  // A delayed or buffered tick already included in the snapshot must not add its volume again.
+  if (t.seq <= snapshotSeq) return;
   const r: UpdateResult = chart.pushTick({ time: t.time, price: t.price, volume: t.volume, seq: t.seq });
   if (r.kind === "rejected") {
     log(`seq ${t.seq} rejected: ${r.reason}`, r.reason === "duplicate" ? undefined : "warn");
@@ -271,10 +291,10 @@ function applyTick(t: FeedTick) {
   }
   const bt = Math.floor(t.time / BASE) * BASE;
   if (bt > lastBarTime) lastBarTime = bt;
-  if (r.kind === "appended") scheduleConfirm(CONFIRM_DELAY_MS);
-  const prev = lastPrice;
-  lastPrice = t.price;
-  renderQuote(prev);
+  if (r.kind === "appended") scheduleConfirm(untilNextConfirm());
+  // A revision changes a wick or an older bar. It need not own the latest close.
+  lastPrice = chart.describe().last?.close ?? null;
+  renderQuote();
 }
 
 // ---------------------------------------------------------------- feed
@@ -287,7 +307,10 @@ feed.on("tick", (t) => {
   tickTimes.push(now);
   // Server stamped `time` on arrival from upstream; correct for clock offset to get the delivery delay.
   tickDelayMs = now + feed.clockOffsetMs - t.time * 1000;
-  if (buffer) buffer.push(t);
+  if (buffer) {
+    if (buffer.length >= 4096) buffer.shift();
+    buffer.push(t);
+  }
   else applyTick(t);
 });
 feed.on("open", ({ reconnect, downtimeMs }) => {
@@ -301,7 +324,11 @@ feed.on("state", ({ state, retryInMs, code, attempt }) => {
   if (state === "waiting") log(`socket closed (${code}), retry #${attempt} in ${((retryInMs ?? 0) / 1000).toFixed(1)} s`, "warn");
   renderConn();
 });
-feed.on("hello", (m) => setSource((m.sources as Record<string, string> | undefined)?.[symbol] ?? String(m.feed)));
+feed.on("hello", (m) => {
+  const source = (m.sources as Record<string, string> | undefined)?.[symbol] ?? String(m.feed);
+  if (feedSource && feedSource !== source) void loadSymbol(symbol);
+  setSource(source);
+});
 feed.on("source", (m) => {
   if (m.symbol !== symbol) return;
   log(`${symbol}: prices are now ${m.source === "mock" ? "simulated" : "from Twelve Data"}; reloading history`, "warn");
@@ -330,7 +357,11 @@ chart.on("gap", (g) => {
     if (gen === generation) void fillGap(g);
   }, GAP_FILL_DELAY_MS);
 });
-chart.on("needHistory", ({ before }) => void loadOlder(before));
+chart.on("needHistory", ({ before }) => {
+  // mergeHistory emits synchronously, before the current page releases olderLoading.
+  const gen = generation;
+  queueMicrotask(() => { if (gen === generation) void loadOlder(before); });
+});
 chart.on("timeframe", ({ seconds }) => {
   renderTimeframes(seconds);
   syncUrl();
@@ -375,9 +406,10 @@ function renderTheme() {
   for (const b of themeButtons) b.setAttribute("aria-pressed", String(b.dataset.themeSet === theme));
   document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "ink" ? "#06203f" : "#032d60");
   // Carry an explicit choice to the other demo pages.
-  const explicit = new URLSearchParams(location.search).get("theme");
-  for (const a of document.querySelectorAll<HTMLAnchorElement>(".links a[href$='.html']")) {
-    a.href = a.pathname + (explicit ? `?theme=${explicit}` : "");
+  for (const a of document.querySelectorAll<HTMLAnchorElement>(".links a[href*='.html']")) {
+    const url = new URL(a.href);
+    url.searchParams.set("theme", theme);
+    a.href = url.href;
   }
 }
 for (const b of themeButtons) {
@@ -436,10 +468,9 @@ function setSource(source?: string) {
 const fmtPrice = (p: number) => p.toLocaleString("en-US", { maximumFractionDigits: p >= 100 ? 2 : p >= 1 ? 4 : 6, minimumFractionDigits: p >= 100 ? 2 : 0 });
 const fmtTime = (t: number) => new Date(t * 1000).toISOString().slice(11, 16) + " UTC";
 
-function renderQuote(prev?: number | null) {
+function renderQuote() {
   const el = $("price");
   el.textContent = lastPrice == null ? "\u2013" : fmtPrice(lastPrice);
-  void prev;
   const ch = $("change");
   if (lastPrice != null && dayOpen) {
     const pct = ((lastPrice - dayOpen) / dayOpen) * 100;
@@ -488,20 +519,21 @@ function renderHealth() {
   while (tickTimes.length && tickTimes[0] < now - 60_000) tickTimes.shift();
   const st = feed.state;
   const age = lastTickAt ? (now - lastTickAt) / 1000 : null;
-  const quiet = age != null && age > 10;
+  const quiet = age != null && age > 5;
   const s = chart.stats();
-  const open = chart.gaps().length;
-  document.body.classList.toggle("stale", st !== "open" || quiet);
+  const open = s.gapsDetected - s.gapsFilled;
+  document.body.classList.toggle("stale", st !== "open" || !lastTickAt || quiet);
+  set("source", st !== "open" ? connLabel() : quiet ? "Paused" : !lastTickAt ? "Waiting for tick" :
+    feedSource === "twelvedata" ? "Twelve Data" : "Connected");
 
   const parts: [string, boolean?][] = [
-    [`feed ${feedSource || "connecting"}`],
-    [connLabel(), st !== "open"],
-    [`rtt ${feed.rttMs == null ? "pending" : `${Math.round(feed.rttMs)} ms`}`],
-    [`applied ${num(s.applied)}`],
-    [`duplicates dropped ${num(s.duplicates)}`],
-    [`late ${num(s.late)}`],
-    [`revised ${num(s.revised)}`],
-    [`gaps ${num(s.gapsDetected)} detected, ${num(s.gapsFilled)} filled`, open > 0],
+    [`Feed ${connLabel()}`, st !== "open"],
+    [`${feed.rttMs == null ? "Waiting for RTT" : `${Math.round(feed.rttMs)} ms RTT`}`],
+    [`${num(s.applied)} applied`],
+    [`${num(s.duplicates)} duplicates`],
+    [`${num(s.late)} late`],
+    [`${num(s.revised)} revised`],
+    [`${num(open)} gaps open · ${num(s.gapsFilled)} filled`, open > 0],
   ];
   if (s.invalid) parts.push([`invalid ${num(s.invalid)}`, true]);
   if (quiet) parts.push([`no tick for ${Math.round(age!)} s`, true]);
@@ -551,20 +583,17 @@ async function start() {
     if (q === "1") Object.assign(chaos, CHAOS_ON);
     else for (const part of q.split(",")) {
       const [k, v] = part.split(":");
-      if (k in chaos) chaos[k as keyof typeof chaos] = Number(v) || 0;
+      if (Object.hasOwn(chaos, k)) chaos[k as keyof typeof chaos] = Number(v) || 0;
     }
   }
   const tf = Number(params.get("tf"));
   if (TIMEFRAMES.some(([, s]) => s === tf)) chart.setTimeframe(tf);
   renderTimeframes();
   renderTheme();
-  // On a wide screen the notes column has room: show both sections from the start.
-  const wide = matchMedia("(min-width: 1101px)");
-  const openNotes = () => {
-    if (wide.matches && !document.body.classList.contains("embed")) for (const d of document.querySelectorAll("details")) d.open = true;
-  };
-  openNotes();
-  wide.addEventListener("change", openNotes);
+  if (!document.body.classList.contains("embed")) {
+    installInspector(chart, fmtPrice);
+    installReplay(() => CHART_THEMES[theme]);
+  }
   if (q) ($("break") as HTMLDetailsElement).open = true;
   feed.connect();
   if (q) applyChaos();

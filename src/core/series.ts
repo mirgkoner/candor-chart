@@ -60,7 +60,7 @@ export class Series {
   readonly stats: FeedStats = { applied: 0, duplicates: 0, late: 0, invalid: 0, revised: 0, gapsDetected: 0, gapsFilled: 0 };
 
   constructor(interval: number) {
-    if (!(interval > 0)) throw new Error(`interval must be > 0 seconds, got ${interval}`);
+    if (!Number.isFinite(interval) || !(interval > 0)) throw new Error(`interval must be > 0 seconds, got ${interval}`);
     this.interval = interval;
   }
 
@@ -122,18 +122,28 @@ export class Series {
    * Replace everything with history. Bars are sorted, aligned and de-duplicated (last wins);
    * malformed ones are dropped and counted in `stats.invalid`.
    */
-  setHistory(history: readonly Bar[]) {
+  setHistory(history: readonly Bar[], confirmedThrough?: Time | null) {
     this.bars = this.normalize(history);
     this._hasVolume = this.bars.some((b) => b.volume > 0);
-    this.confirmed = new Set(this.bars.map((b) => b.time));
-    this.formingTime = this.last()?.time ?? -1;
+    this.confirmed.clear();
+    for (const b of this.bars) this.markHistory(b.time, confirmedThrough);
+    this.formingTime = confirmedThrough === undefined ? this.last()?.time ?? -1 : -1;
     this.spans.clear();
     this.recent = [];
     this.recentSet.clear();
     this.newestTick = null;
-    this.stats.gapsDetected += this.gaps().length;
+    // Gap counts belong to the current dataset. Switching symbols cannot fill a previous gap.
+    this.stats.gapsDetected = this.gaps().length;
+    this.stats.gapsFilled = 0;
     this._version++;
     this._structVersion++;
+  }
+
+  // Explicit cutoffs distinguish a relay's provisional tail from its settled history.
+  // Omitting the cutoff retains the traditional "last bar may still be open" API.
+  private markHistory(time: Time, through?: Time | null) {
+    if (through === undefined || (through !== null && time <= through)) this.confirmed.add(time);
+    else this.confirmed.delete(time);
   }
 
   /**
@@ -141,7 +151,7 @@ export class Series {
    * Only the bars actually received become final; stream-built bars around them stay provisional.
    * Returns how many bars were inserted into missing slots.
    */
-  mergeHistory(history: readonly Bar[]): number {
+  mergeHistory(history: readonly Bar[], confirmedThrough?: Time | null): number {
     const incoming = this.normalize(history);
     if (!incoming.length) return 0;
     const gapsBefore = this.gaps();
@@ -156,7 +166,7 @@ export class Series {
       if (i < old.length && old[i].time === b.time) i++;
       else inserted++;
       merged.push(b);
-      this.confirmed.add(b.time);
+      this.markHistory(b.time, confirmedThrough);
       this.spans.delete(b.time);
       if (b.volume > 0) this._hasVolume = true;
     }
@@ -165,11 +175,17 @@ export class Series {
     // A load that reaches the newest bar leaves that bar open; one that covers the previously
     // open bar and stops short of the newest has confirmed it closed.
     const newestIn = incoming[incoming.length - 1].time;
-    if (newestIn >= newestBefore) this.formingTime = newestIn;
+    if (newestIn >= newestBefore) this.formingTime = confirmedThrough === undefined ? newestIn : -1;
     else if (incoming.some((b) => b.time === this.formingTime)) this.formingTime = -1;
     // A gap counts as filled only when every slot of it now has a bar.
     const gapsAfter = this.gaps();
-    const filled = gapsBefore.filter((g) => !gapsAfter.some((a) => a.from <= g.to && a.to >= g.from)).length;
+    // Both lists are ordered. Walk them once even for a very sparse feed.
+    let j = 0;
+    let filled = 0;
+    for (const g of gapsBefore) {
+      while (j < gapsAfter.length && gapsAfter[j].to < g.from) j++;
+      if (j === gapsAfter.length || gapsAfter[j].from > g.to) filled++;
+    }
     this.stats.gapsFilled += filled;
     this.stats.gapsDetected += Math.max(0, gapsAfter.length - (gapsBefore.length - filled));
     this._version++;
@@ -183,7 +199,6 @@ export class Series {
     const b = clean(bar, align(bar.time, this.interval));
     const t = b.time;
     const last = this.last();
-    if (b.volume > 0) this._hasVolume = true;
     if (!last || t > last.time) return this.append(b);
     if (t === last.time) {
       if (sameBar(last, b)) return this.reject("duplicate", `bar ${t} repeated`);
@@ -196,7 +211,8 @@ export class Series {
   }
 
   applyTick(tick: Tick): UpdateResult {
-    if (!Number.isFinite(tick?.price) || !Number.isFinite(tick?.time) || tick.price <= 0)
+    if (!Number.isFinite(tick?.price) || !Number.isFinite(tick?.time) || tick.price <= 0 ||
+        (tick.seq != null && !Number.isFinite(tick.seq)))
       return this.reject("invalid", `bad tick: time ${tick?.time}, price ${tick?.price}`);
 
     if (tick.seq != null) {
@@ -214,7 +230,6 @@ export class Series {
     const k: TickKey = { t: tick.time, s: tick.seq ?? 0, p: tick.price };
     const last = this.last();
     const vol = volumeOf(tick.volume);
-    if (vol > 0) this._hasVolume = true;
     const fresh = (): Bar => ({ time: t, open: tick.price, high: tick.price, low: tick.price, close: tick.price, volume: vol });
 
     if (!last || t > last.time) {
@@ -233,6 +248,12 @@ export class Series {
       // as unconfirmed and history replaces it when it arrives.
       this.remember(key);
       i = this.lowerBound(t);
+      // Replacing one gap with zero, one or two shorter gaps also changes the counters.
+      const left = i > 0 && t - this.bars[i - 1].time > this.interval;
+      const right = this.bars[i].time - t > this.interval;
+      const delta = Number(left) + Number(right) - Number(i > 0);
+      if (delta > 0) this.stats.gapsDetected++;
+      if (delta < 0) this.stats.gapsFilled++;
       this.bars.splice(i, 0, fresh());
       this.setSpan(t, { first: k, last: k });
       this._structVersion++;
@@ -307,7 +328,8 @@ export class Series {
     return this.applied({ kind: "appended", index: this.bars.length - 1, gapBars });
   }
 
-  private applied<T extends UpdateResult>(r: T): T {
+  private applied<T extends Exclude<UpdateResult, { kind: "rejected" }>>(r: T): T {
+    if (this.bars[r.index].volume > 0) this._hasVolume = true;
     this.stats.applied++;
     this._version++;
     return r;

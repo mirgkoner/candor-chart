@@ -10,3 +10,4 @@ export type { Prim, Scene, MeasureText } from "./core/scene.js";
 export { paint, createMeasureText } from "./render/canvas.js";
 export { ema, emaValues } from "./overlays/ema.js";
 export type { EmaOptions } from "./overlays/ema.js";
+export type { Drawdown, DrawdownPoint } from "./core/drawdown.js";

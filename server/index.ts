@@ -3,7 +3,7 @@
 import "dotenv/config";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import Fastify, { type FastifyError, type FastifyReply } from "fastify";
+import Fastify, { LogController, type FastifyError, type FastifyReply } from "fastify";
 import cors from "@fastify/cors";
 import websocket from "@fastify/websocket";
 import fastifyStatic from "@fastify/static";
@@ -36,7 +36,7 @@ const SILENCE_MS = 60_000;
 const RETRY_REAL_MS = 5 * 60_000;
 const SIM_NOTICE = "SIMULATED DATA: random-walk prices, not market data";
 
-const app = Fastify({ logger: { level: "info" }, disableRequestLogging: true });
+const app = Fastify({ logger: { level: "info" }, logController: new LogController({ disableRequestLogging: true }) });
 const log = (m: string) => app.log.info(m);
 
 // One error shape for every status: { "error": "<what to fix>" }.
@@ -327,7 +327,7 @@ app.get<{ Querystring: { symbol?: string } }>("/api/quote", async (req, reply) =
 app.get<{ Querystring: Record<string, string | undefined> }>("/api/history", async (req, reply) => {
   const symbol = checkSymbol(req.query.symbol);
   const interval = req.query.interval ?? "1min";
-  if (!INTERVALS[interval]) throw badRequest(`interval must be one of ${Object.keys(INTERVALS).join(", ")}`);
+  if (!Object.hasOwn(INTERVALS, interval)) throw badRequest(`interval must be one of ${Object.keys(INTERVALS).join(", ")}`);
   const outputsize = Math.min(5000, Math.max(1, Math.floor(Number(req.query.outputsize ?? 1000)) || 1000));
   const start = parseDate(req.query.start_date, "start_date");
   const end = parseDate(req.query.end_date, "end_date");
@@ -335,9 +335,9 @@ app.get<{ Querystring: Record<string, string | undefined> }>("/api/history", asy
   try {
     const { bars, more } = await history.get({ symbol, interval, outputsize, start, end });
     // Old pages never change; the live edge does.
-    const old = end != null && end < Date.now() / 1000 - 3600;
+    const old = end != null && end < Date.now() / 1000 - 3600 && source.get(symbol) === "twelvedata";
     reply.header("Cache-Control", old ? "public, max-age=300" : "no-store");
-    return { symbol, interval, source: source.get(symbol), reconciledThrough: history.reconciledThrough(symbol), more, bars };
+    return { symbol, interval, source: source.get(symbol), snapshotSeq: seqs.get(symbol) ?? 0, reconciledThrough: history.reconciledThrough(symbol), more, bars };
   } catch (e) {
     if (!(e instanceof UpstreamError)) throw e;
     log(`[rest] history ${symbol} failed: ${e.message}`);
@@ -449,4 +449,4 @@ const shutdown = async () => {
 process.once("SIGINT", shutdown);
 process.once("SIGTERM", shutdown);
 
-await app.listen({ port: PORT, host: "0.0.0.0" });
+await app.listen({ port: PORT, host: process.env.HOST ?? "0.0.0.0" });

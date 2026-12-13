@@ -4,7 +4,8 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="theme-color" content="#032d60" />
-<title>Candor · live chart</title>
+<title>Candor · live market chart</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23032d60'/%3E%3Cpath d='M26 7a13 13 0 1 0 0 18' fill='none' stroke='%2363efda' stroke-width='5'/%3E%3Cpath d='M14 13h5v9h-5zm8-3h5v8h-5z' fill='%23fff'/%3E%3C/svg%3E" />
 <script>
   // Theme before first paint: ?theme=ink|paper wins, otherwise the system preference.
   (function () {
@@ -43,47 +44,98 @@
   .t { border: 0; border-bottom: 3px solid transparent; border-top: 3px solid transparent; padding: 0 7px; min-width: 36px; color: var(--muted); }
   .t:hover { color: var(--ink); }
   .t[aria-pressed="true"] { color: var(--ink); border-bottom-color: var(--accent); }
-  .t.ema[aria-pressed="true"] { color: var(--c); border-bottom-color: var(--c); }
+  .t.ema::before { content: ""; display: inline-block; width: 13px; border-top: 2px solid var(--c); vertical-align: middle; margin-right: 6px; }
+  .t.ema[aria-pressed="true"] { border-bottom-color: var(--c); }
+  .t.ema[aria-pressed="false"] { text-decoration: line-through; }
 
-  header { display: flex; align-items: center; flex-wrap: wrap; gap: 0 16px; padding: 4px 16px;
+  header { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 20px; padding: 10px 22px;
     background: var(--band); color: #fff; }
   /* The header is a solid band. The page variables are redefined inside it, so every control
      in the band (select, text buttons, change figure) stays legible without its own rule. */
   header { --ink: #ffffff; --muted: #b9c8e0; --rule: #44628f; --accent: #6fc3ff; --up: #6ee7a8; --down: #ffa195; --warn: #ffd27a; }
   header select option { color: #16233a; background: #fff; }
-  h1 { font: 700 19px/1 var(--text); letter-spacing: .14em; text-transform: uppercase; margin: 0; }
+  h1 { display: flex; align-items: center; gap: 8px; font: italic 700 32px/1 Georgia, serif; letter-spacing: -.06em; margin: 0;
+    padding-right: 22px; border-right: 1px solid var(--rule); }
+  h1 svg { width: 32px; height: 32px; }
+  header select { font-weight: 600; border-color: transparent; padding: 0; }
+  #source { margin-left: auto; font: 12px var(--mono); }
+  #source::before { content: ""; display: inline-block; background: var(--up); width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; }
+  body.stale #source::before { background: var(--warn); }
   .quote { display: flex; align-items: baseline; gap: 10px; font-family: var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
   #price { font-size: 24px; font-weight: 600; letter-spacing: -.01em; }
   #change { font-size: 13px; color: var(--muted); }
   #change.up { color: var(--up); } #change.down { color: var(--down); }
   body.stale #price { color: var(--muted); }
-  .tools { display: flex; align-items: center; flex-wrap: wrap; gap: 0 14px; margin-left: auto; }
+  .tools { display: flex; align-items: center; flex-wrap: wrap; gap: 0 14px; padding: 3px 14px 0; border-bottom: 1px solid var(--rule); }
   .group { display: flex; align-items: center; }
+  .tools .group + .group { border-left: 1px solid var(--rule); padding-left: 12px; }
+  .tools .group:last-child { margin-left: auto; }
+  .tools .t[aria-pressed="true"] { font-weight: 700; }
+  .tools .t:hover, .actions button:hover { background: var(--wash); }
+  #live { color: var(--accent); }
+  #live::before { content: "↗ "; }
   .group .sep { color: var(--muted); font: 13px var(--mono); padding: 0 1px; }
 
   main { flex: 1; display: flex; flex-direction: column; min-height: 0; }
   .stage { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-  #chart-wrap { position: relative; height: max(62dvh, 300px); }
+  #chart-wrap { position: relative; height: max(51dvh, 300px); margin: 8px 5px 0 10px; }
   #chart { position: absolute; inset: 0; }
   #overlay { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted);
     pointer-events: none; font-style: italic; }
   #overlay[hidden] { display: none; }
 
-  .foot { margin: 0; padding: 7px 16px 2px; border-top: 1px solid var(--rule);
+  .foot { margin: 0; padding: 10px 18px; border-top: 1px solid var(--rule);
     font: 12px/1.5 var(--mono); font-variant-numeric: tabular-nums; color: var(--muted); }
   .foot b { font-weight: 400; color: var(--ink); }
   .foot .bad { color: var(--warn); }
   .sim { font: 600 0.68rem/1 var(--mono, ui-monospace, Consolas, monospace); letter-spacing: 0.08em; text-transform: uppercase; color: var(--warn); border: 1px solid var(--warn); padding: 3px 6px; white-space: nowrap; }
   .sim[hidden] { display: none; }
-  .gestures { margin: 0; padding: 0 16px 8px; font: 11px/1.5 var(--mono); color: var(--muted); }
+  .gestures { margin: 0; padding: 10px 18px; font-size: 13px; color: var(--muted); }
+  :root { --wash: #f4f8fc; --accent: #125ab4; }
+  :root[data-theme="ink"] { --wash: #101f34; }
+  .feed-strip { background: var(--wash); }
+  .feed-strip b { font-weight: 600; }
+  .feed-strip .bad, .warning { color: var(--warn); }
+  #report { padding: 20px 0 18px; border-bottom: 1px solid var(--rule); }
+  .eyebrow { margin: 0; color: var(--muted); font: 600 11px/1.35 var(--mono); text-transform: uppercase; letter-spacing: .1em; }
+  h2 { margin: 6px 0 0; font-size: 21px; line-height: 1.25; letter-spacing: -.035em; font-weight: 600; }
+  .metric { display: flex; align-items: baseline; gap: 12px; margin: 5px 0 14px; }
+  .metric strong { font: 600 36px/1.15 var(--mono); letter-spacing: -.055em; }
+  .metric span, .scale, .note { font: 12px/1.4 var(--mono); color: var(--muted); }
+  #underwater { display: block; width: 100%; height: 65px; border-top: 1px solid var(--accent); }
+  .scale, .note { margin: 6px 0 0; display: flex; justify-content: space-between; gap: 4px; font-size: 11px; }
+  .steps { margin: 12px 0; padding: 0; list-style: none; }
+  .steps li { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; font-size: 13px; padding: 5px 0; }
+  .steps time, .steps b { font: 12px/1.45 var(--mono); }
+  .steps time { color: var(--muted); text-align: right; }
+  .steps b { text-align: right; font-weight: 600; min-width: 9ch; }
+  .steps span::before { content: ""; display: inline-block; width: 7px; height: 7px; border: 1.5px solid var(--accent); border-radius: 50%; margin-right: 9px; }
+  .steps li:nth-child(2) span::before { background: var(--down); border-color: var(--down); }
+  .steps li:last-child span::before { border-color: var(--up); }
+  .wide { width: 100%; font: 600 13px var(--text); display: flex; align-items: center; justify-content: center; gap: 8px; border: 1px solid var(--rule); border-radius: 4px; }
+  .wide svg { width: 16px; height: 16px; }
+  .wide:hover { border-color: var(--accent); color: var(--accent); }
+  .wide:disabled { opacity: .55; cursor: default; }
+  #locate { margin-top: 13px; color: var(--accent); background: var(--wash); }
+  #locate[aria-pressed="true"], .primary, .primary:hover { background: var(--accent); color: var(--bg); border-color: var(--accent); }
+  .primary:hover { filter: brightness(1.12); }
+  .replay-link { margin: 15px 0; }
+  .replay-link p { margin: 7px 0 0; font-size: 13px; color: var(--muted); text-align: center; }
+  dialog { background: var(--bg); color: var(--ink); border: 0; padding: 22px; width: min(670px, 95vw); max-height: 94dvh; border-radius: 7px; }
+  dialog::backdrop { background: #001731aa; }
+  dialog form { float: right; }
+  dialog form button { border: none; font-size: 22px; }
+  #example-chart { height: clamp(155px, 34dvh, 320px); margin: 15px 0; }
+  #example-status { margin: 0 0 16px; max-width: 62ch; }
+  #example-result { color: var(--down); }
 
-  aside { padding: 4px 16px 20px; border-top: 1px solid var(--rule); }
+  aside { padding: 0 20px 16px; border-top: 1px solid var(--rule); }
   details { border-bottom: 1px solid var(--rule); padding: 0 0 2px; }
   summary { list-style: none; cursor: pointer; min-height: var(--tap); display: flex; align-items: center; gap: 8px;
-    font: 600 13px/1 var(--text); text-transform: uppercase; letter-spacing: .09em; }
+    font: 600 15px/1 var(--text); min-height: 48px; }
   summary::-webkit-details-marker { display: none; }
-  summary::before { content: "+"; font: 14px/1 var(--mono); width: 10px; color: var(--muted); }
-  details[open] > summary::before { content: "\2212"; }
+  summary::after { content: "+"; font: 18px/1 var(--mono); margin-left: auto; color: var(--accent); }
+  details[open] > summary::after { content: "\2212"; }
   details p { margin: 0 0 10px; color: var(--muted); font-size: 14px; }
   .checks { margin: 0 0 6px; padding: 0; border: 0; }
   .checks label { display: grid; grid-template-columns: 22px 1fr; align-items: center; min-height: var(--tap); cursor: pointer; }
@@ -103,25 +155,57 @@
     overflow-wrap: anywhere; }
   #log .warn { color: var(--warn); } #log .ok { color: var(--ink); }
   #log:empty::after { content: "nothing yet"; font-style: italic; }
-  .links { display: flex; flex-wrap: wrap; gap: 0 16px; padding-top: 6px; font-size: 14px; }
+  .links { display: flex; flex-wrap: wrap; gap: 0 14px; padding-top: 12px; font-size: 13px; }
   .links a { display: inline-flex; align-items: center; min-height: var(--tap); }
 
   /* Wide desktop: the page is one screen, the notes sit in a narrow right margin. */
-  @media (min-width: 1101px) {
+  @media (min-width: 1000px) and (min-height: 480px) {
     body { height: 100dvh; overflow: hidden; }
-    main { display: grid; grid-template-columns: minmax(0, 1fr) 21rem; }
+    main { display: grid; grid-template-columns: minmax(0, 1fr) 21.5rem; }
     #chart-wrap { flex: 1; height: auto; min-height: 0; }
     aside { border-top: 0; border-left: 1px solid var(--rule); overflow-y: auto; padding-top: 0; }
     .links a { min-height: 28px; }
   }
+  @media (min-width: 701px) and (max-width: 999px) {
+    aside { display: grid; grid-template-columns: 1fr 1fr; gap: 0 28px; align-items: start; }
+    #report { grid-row: span 5; }
+    header { gap: 4px 10px; padding: 6px 12px; }
+  }
   @media (max-width: 700px) {
-    header { padding: 4px 12px; gap: 0 12px; }
-    h1 { font-size: 20px; }
-    #price { font-size: 21px; }
-    .tools { margin-left: 0; width: 100%; justify-content: flex-start; flex-wrap: wrap; gap: 0 10px; }
-    .t { padding: 0 5px; min-width: 30px; font-size: 12px; }
+    header { padding: 4px 12px; gap: 0 10px; }
+    h1 { font-size: 25px; padding-right: 10px; gap: 4px; }
+    h1 svg { height: 23px; width: 23px; }
+    #price { font-size: 19px; }
+    .quote { gap: 6px; }
+    #source { margin-left: 0; font-size: 11px; }
+    #theme { margin-left: auto; }
+    #change { font-size: 11px; }
+    .tools { padding: 0 8px; gap: 0; }
+    .tools .group + .group { border: 0; padding-left: 0; }
+    .t { padding: 0 6px; min-width: 32px; font-size: 12px; }
+    #chart-wrap { margin: 5px 2px 0; }
+    .foot { font-size: 11px; }
     .foot, .gestures { padding-left: 12px; padding-right: 12px; }
     aside { padding-left: 12px; padding-right: 12px; }
+  }
+  @media (max-width: 545px) {
+    #tfs { width: 100%; justify-content: space-between; }
+    #tfs .t { flex: 1; }
+    #symbol { font-size: 12px; }
+    .quote { margin-left: auto; }
+    #source { margin-right: auto; }
+  }
+  @media (max-width: 415px) {
+    h1 { font-size: 0; padding-right: 2px; border: 0; }
+    .sim { letter-spacing: 0; font-size: 10px; }
+  }
+  @media (max-width: 355px) {
+    header { gap: 0 5px; padding-inline: 7px; }
+    #price { font-size: 16px; }
+    #source { font-size: 10px; }
+    .steps li { font-size: 12px; gap: 4px; }
+    .steps time, .steps b { font-size: 11px; }
+    .t { padding-inline: 4px; }
   }
   /* Embedded (?embed=1): chart, quote and footnote only, filling the frame. */
   body.embed { height: 100dvh; min-height: 0; overflow: hidden; }
@@ -129,6 +213,7 @@
   body.embed .stage { flex: 1; }
   body.embed #chart-wrap { flex: 1; height: auto; min-height: 0; }
   body.embed aside, body.embed .gestures, body.embed h1, body.embed #theme { display: none; }
+  body.embed .tools { display: none; }
   body.embed .foot { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-bottom: 6px; }
   @media (max-height: 420px) {
     body.embed { --tap: 30px; }
@@ -138,44 +223,70 @@
 </head>
 <body>
 <header>
-  <h1>Candor</h1>
+  <h1><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M26 7a13 13 0 1 0 0 18" fill="none" stroke="#63efda" stroke-width="5"/><path fill="white" d="M14 13h5v9h-5zm8-3h5v8h-5z"/><path stroke="white" stroke-width="1.5" d="M16.5 10v15m8-18v14"/></svg>Candor</h1>
   <label class="sr" for="symbol">Symbol</label>
   <select id="symbol"></select>
   <span class="quote"><span id="price" aria-label="Last price">&ndash;</span><span id="change"></span></span>
   <span id="simulated" class="sim" hidden title="The upstream feed is not available; these prices are generated by the server.">simulated data</span>
-  <div class="tools">
+  <span id="source">Connecting</span>
+  <div class="group" id="theme" role="group" aria-label="Theme">
+    <button class="t" data-theme-set="paper" aria-pressed="false">Paper</button><span class="sep" aria-hidden="true">/</span><button class="t" data-theme-set="ink" aria-pressed="false">Ink</button>
+  </div>
+</header>
+<main>
+  <div class="stage">
+    <div class="tools">
     <div class="group" id="tfs" role="group" aria-label="Timeframe"></div>
     <div class="group" role="group" aria-label="Moving averages">
       <button class="t ema" data-ema="20" data-color="#e08a00" style="--c:#e08a00" aria-pressed="true" title="Exponential moving average, 20 bars">EMA 20</button>
       <button class="t ema" data-ema="50" data-color="#7a4fd6" style="--c:#7a4fd6" aria-pressed="true" title="Exponential moving average, 50 bars">EMA 50</button>
     </div>
     <div class="group">
-      <button class="t" id="fit" title="Show every loaded bar">fit</button>
-      <button class="t" id="live" title="Return to the newest bar">live</button>
+      <button class="t" id="fit" title="Fit as much history as possible">Fit</button>
+      <button class="t" id="live" title="Return to the newest bar">Live</button>
     </div>
-    <div class="group" id="theme" role="group" aria-label="Theme">
-      <button class="t" data-theme-set="paper" aria-pressed="false">paper</button><span class="sep" aria-hidden="true">/</span><button class="t" data-theme-set="ink" aria-pressed="false">ink</button>
     </div>
-  </div>
-</header>
-<main>
-  <div class="stage">
     <div id="chart-wrap">
       <div id="chart"></div>
       <div id="overlay">Loading history</div>
     </div>
-    <p class="foot" id="integrity">feed connecting</p>
-    <p class="gestures">drag to pan · wheel or pinch to zoom · click a candle to pin a measurement, Esc clears it · double-click to return to live · on touch, tap a candle to inspect it</p>
+    <p class="gestures">Select a candle to measure from its close. Drag to pan, pinch or use +/− to zoom. Double-tap or press Esc to clear.</p>
+    <p class="foot feed-strip" id="integrity">Connecting to feed</p>
   </div>
-  <aside aria-label="Feed controls and log">
+  <aside aria-label="Analysis and feed controls">
+    <section id="report" aria-labelledby="dd-title">
+      <p class="eyebrow">Visible range · 1m closes</p>
+      <h2 id="dd-title">Maximum drawdown</h2>
+      <div id="inspection" hidden>
+        <div class="metric"><strong id="depth"></strong><span id="descent"></span></div>
+        <canvas id="underwater" width="720" height="144" aria-hidden="true"></canvas>
+        <div class="scale"><span id="window-start"></span><span>UTC</span><span id="window-end"></span></div>
+        <ol class="steps">
+          <li><span>Peak</span><time id="peak-time"></time><b id="peak"></b></li>
+          <li><span>Trough</span><time id="trough-time"></time><b id="trough"></b></li>
+          <li><span>Recovery</span><time id="recovery-time"></time><b id="recovery"></b></li>
+        </ol>
+        <p class="note"><span>Data coverage</span><b id="coverage"></b></p>
+        <button class="wide" id="locate" aria-pressed="false">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="M10 0v6m0 8v6M0 10h6m8 0h6"/></svg>
+          <span id="locate-text">Show on chart</span>
+        </button>
+      </div>
+    </section>
+    <div class="replay-link">
+      <button class="wide primary" id="open-replay" aria-haspopup="dialog">
+        <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M5 3v14l12-7z"/></svg>Replay a missing minute
+      </button>
+      <p>See how one gap changes the drawdown.</p>
+    </div>
     <details id="break">
       <summary>Break the feed</summary>
-      <p>The server mangles the ticks sent to this tab only. The chart has to keep the bars right, and the counts below show what it did about it.</p>
+      <p>Inject faults into this tab’s connection. Watch the counts below as Candor handles each event.</p>
       <fieldset class="checks">
         <legend class="sr">Faults applied to this tab's stream</legend>
         <label><input type="checkbox" data-chaos="dup" /><span>Duplicate 20% of ticks<small>Same sequence number sent twice.</small></span></label>
         <label><input type="checkbox" data-chaos="reorder" /><span>Reorder 20% of ticks<small>A tick is held back and sent after newer ones.</small></span></label>
-        <label><input type="checkbox" data-chaos="drop" /><span>Drop 10% of ticks<small>Lost for good. Bars stay correct, with fewer updates.</small></span></label>
+        <label><input type="checkbox" data-chaos="drop" /><span>Drop 10% of ticks<small>History can correct missed prices after close.</small></span></label>
         <label><input type="checkbox" data-chaos="disconnectEvery" /><span>Close the socket every 20 ticks<small>The page reconnects and backfills from history.</small></span></label>
       </fieldset>
       <div class="actions">
@@ -216,7 +327,7 @@
       <div id="log" role="log" aria-label="Feed and chart events, newest first"></div>
     </details>
     <nav class="links" aria-label="More pages">
-      <a href="/harness.html">Test harness</a>
+      <a href="/harness.html?run=1">Test harness</a>
       <a href="/vanilla.html">Vanilla JS</a>
       <a href="/embed.html">Embedded</a>
       <a href="/llms.txt">llms.txt</a>
@@ -224,6 +335,17 @@
     </nav>
   </aside>
 </main>
+<dialog id="replay" aria-labelledby="replay-title">
+  <form method="dialog"><button aria-label="Close replay">×</button></form>
+  <p class="eyebrow">Simulation · isolated from your feed</p>
+  <h2 id="replay-title">What did one missing minute hide?</h2>
+  <div id="example-chart" inert></div>
+  <div aria-live="polite">
+    <div class="metric"><strong id="example-result"></strong><span>maximum drawdown</span></div>
+    <p id="example-status"></p>
+  </div>
+  <button class="wide primary" id="repair">Restore missing minute</button>
+</dialog>
 <script type="module" src="/dist/demo/main.js"></script>
 </body>
 </html>

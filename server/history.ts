@@ -11,6 +11,7 @@ export const INTERVALS: Record<string, number> = {
   "15min": 900,
   "30min": 1800,
   "1h": 3600,
+  "2h": 7200,
   "4h": 14400,
   "1day": 86400,
 };
@@ -146,9 +147,10 @@ export class History {
     const raw = this.store.range(q.symbol, lo, hi, need + per);
     const bars = aggregate(raw, sec).filter((b) => (q.start == null || b.time >= q.start) && (q.end == null || b.time <= q.end));
     // `more`: older bars may exist (the client can page left with end_date).
-    const atOldest = !raw.length || raw[0].time <= (this.store.first(q.symbol)?.time ?? 0);
-    const more = !this.exhausted.has(q.symbol) && !(atOldest && !this.canExtend(q.symbol));
-    return { bars: bars.slice(-q.outputsize), more };
+    const page = bars.slice(-q.outputsize);
+    const olderStored = !!page.length && (this.store.first(q.symbol)?.time ?? Infinity) < page[0].time;
+    const more = olderStored || (!this.exhausted.has(q.symbol) && this.canExtend(q.symbol));
+    return { bars: page, more };
   }
 
   private canExtend(symbol: string) {

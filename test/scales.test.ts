@@ -3,7 +3,13 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import * as ts from "../src/core/timescale.js";
-import { formatPrice, niceStep, padRange, priceToY, ticks, yToPrice } from "../src/core/pricescale.js";
+import { decimalsFor, formatPrice, niceStep, padRange, priceToY, ticks, yToPrice } from "../src/core/pricescale.js";
+
+test("axis labels preserve exact 2.5-family tick values", () => {
+  for (const step of [2.5, 0.25, 0.025, 0.0025, 0.000025]) {
+    assert.equal(Number(formatPrice(step, decimalsFor(step))), step);
+  }
+});
 import { mulberry32 } from "./helpers.js";
 
 const close = (a: number, b: number, eps = 1e-9) => assert.ok(Math.abs(a - b) <= eps * Math.max(1, Math.abs(a), Math.abs(b)), `${a} != ${b}`);

@@ -48,8 +48,13 @@ export function ticks(r: PriceRange, target: number): { step: number; values: nu
   return { step, values };
 }
 
-/** Decimals needed to tell two adjacent ticks apart. */
-export const decimalsFor = (step: number) => Math.max(0, Math.min(8, Math.ceil(-Math.log10(step) + 0.0001)));
+/** Keep the half step in the 2.5 family: a 0.025 tick needs three decimals. */
+export function decimalsFor(step: number) {
+  if (!(step > 0) || !Number.isFinite(step)) return 0;
+  const exponent = Math.floor(Math.log10(step));
+  const halfStep = Math.abs(step / 10 ** exponent - 2.5) < 1e-8;
+  return Math.max(0, Math.min(8, Number(halfStep) - exponent));
+}
 
 /** Decimals for a price itself: enough for ~5 significant digits, at least 2 below 1000. */
 export function priceDecimals(p: number): number {

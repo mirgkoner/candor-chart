@@ -39,6 +39,7 @@
   .frame { border: 1px solid var(--rule); overflow: hidden; resize: both; max-width: 100%;
     transition: width .8s ease, height .8s ease; }
   .frame iframe { width: 100%; height: 100%; border: 0; display: block; }
+  @media (prefers-reduced-motion: reduce) { .frame { transition: none; } }
   #size { font: 13px var(--mono); font-variant-numeric: tabular-nums; color: var(--muted); }
   #b { width: 100%; height: 320px; }
 </style>
@@ -59,15 +60,22 @@
     <span id="size"></span>
   </div>
   <p></p>
-  <div class="frame" id="a" style="width: 900px; height: 420px"><iframe data-src="/?embed=1&symbol=ETH/USD" title="Live chart, embedded"></iframe></div>
+  <div class="frame" id="a" style="width: 900px; height: 420px"></div>
 
   <h2>The vanilla JS page in a fixed frame</h2>
-  <div class="frame" id="b"><iframe data-src="/vanilla.html?symbol=SOL/USD" title="Vanilla JS chart"></iframe></div>
+  <div class="frame" id="b"></div>
 </main>
 <script>
   // The frames and the page links follow this page's theme.
   const theme = document.documentElement.dataset.theme;
-  for (const f of document.querySelectorAll("iframe")) f.src = f.dataset.src + "&theme=" + theme;
+  function mount(id, path, title) {
+    const frame = document.createElement("iframe");
+    frame.title = title;
+    frame.src = path + "&theme=" + theme;
+    document.getElementById(id).append(frame);
+  }
+  mount("a", "/?embed=1&symbol=ETH/USD", "Live chart, embedded");
+  mount("b", "/vanilla.html?symbol=SOL/USD", "Vanilla JS chart");
   if (new URLSearchParams(location.search).get("theme")) {
     for (const l of document.querySelectorAll("a[data-keep]")) l.href = l.pathname + "?theme=" + theme;
   }
@@ -77,14 +85,15 @@
   const a = document.getElementById("a");
   const label = document.getElementById("size");
   let i = 0;
-  let running = true;
+  let running = !matchMedia("(prefers-reduced-motion: reduce)").matches;
   const step = () => {
     const [w, h] = sizes[i++ % sizes.length];
     a.style.width = Math.min(w, a.parentElement.clientWidth - 40) + "px";
     a.style.height = h + "px";
   };
   new ResizeObserver(() => (label.textContent = `${Math.round(a.clientWidth)} × ${Math.round(a.clientHeight)} px`)).observe(a);
-  let timer = setInterval(step, 2500);
+  let timer = running ? setInterval(step, 2500) : null;
+  if (!running) document.getElementById("toggle").textContent = "Resume resizing";
   document.getElementById("toggle").onclick = (e) => {
     running = !running;
     if (running) timer = setInterval(step, 2500);

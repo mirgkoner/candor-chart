@@ -5,6 +5,7 @@ import type { Bar, FeedStats, Gap, Tick, UpdateResult } from "./types.js";
 import type { MeasureText, Scene, Prim } from "./scene.js";
 import type { AggregatedBar } from "./aggregate.js";
 import type { Overlay } from "./overlay.js";
+import type { Drawdown } from "./drawdown.js";
 
 export interface Theme {
   background: string;
@@ -68,6 +69,8 @@ export interface Measurement {
   changePct: number;
   bars: number;
   seconds: number;
+  /** Missing base intervals between the two closes. */
+  missing: number;
   /** Best and worst excursion inside the window, relative to the anchor price (MFE / MAE). */
   maxUpPct: number;
   maxDownPct: number;
@@ -133,8 +136,8 @@ export interface Engine extends GestureInput {
   setAnchor(time: number | null): void;
   getAnchor(): number | null;
   setCrosshair(time: number | null, price?: number): void;
-  setHistory(bars: readonly Bar[]): void;
-  mergeHistory(bars: readonly Bar[]): number;
+  setHistory(bars: readonly Bar[], confirmedThrough?: number | null): void;
+  mergeHistory(bars: readonly Bar[], confirmedThrough?: number | null): number;
   pushTick(tick: Tick): UpdateResult;
   pushBar(bar: Bar): UpdateResult;
   setTimeframe(seconds: number): void;
@@ -143,15 +146,15 @@ export interface Engine extends GestureInput {
   scrollToLive(): void;
   stats(): FeedStats;
   gaps(): Gap[];
-  /** True when something changed since the last render. */
   /** Bars at the current timeframe. Read-only: the platform layer never edits them. */
   bars(): readonly AggregatedBar[];
   isStale(): boolean;
   getTheme(): Theme;
   describe(): Description;
+  drawdown(): Drawdown | null;
   /** Adds a drawing hook; returns its remover. */
   addOverlay(overlay: Overlay): () => void;
-  on<K extends keyof ChartEvents>(event: K, cb: Listener<ChartEvents[K]>): () => void;
+  /** True when something changed since the last render. */
   needsRender(): { main: boolean; overlay: boolean };
   render(): Scene;
   renderOverlay(): Prim[];

@@ -61,13 +61,16 @@ export function drawMeasurement(ctx: OverlayContext, out: Prim[], m: Measurement
   const lines = [
     `${sign(m.changePct)}   ${m.change >= 0 ? "+" : ""}${formatPrice(m.change, ctx.decimals)}`,
     `${m.bars} bars · ${dur}`,
-    `best ${sign(m.maxUpPct)} · worst ${sign(m.maxDownPct)}`,
+    ...(w < 215 ? [`best ${sign(m.maxUpPct)}`, `worst ${sign(m.maxDownPct)}`] :
+      [`best ${sign(m.maxUpPct)} · worst ${sign(m.maxDownPct)}`]),
+    ...(m.missing ? [`${m.missing} missing · partial`] : []),
   ];
   // Readout box: right of the target bar, flipped to its left when it would leave the plot.
   const bw = Math.max(...lines.map((l) => ctx.measure(l, fs))) + 16;
   const bh = lines.length * (fs + 6) + 8;
   let bx = xb + 12;
   if (bx + bw > w - 4) bx = xb - bw - 12;
+  bx = Math.max(4, Math.min(w - bw - 4, bx));
   const by = Math.max(LEGEND_H + 4, Math.min(ph - bh - 4, yb - bh / 2));
   out.push({ t: "rect", x: bx, y: by, w: bw, h: bh, fill: th.background, fillAlpha: 0.93, stroke: col, radius: 2 });
   lines.forEach((l, i) => out.push({ t: "text", x: bx + 8, y: by + 6 + i * (fs + 6), text: l, color: i === 0 ? col : th.text, size: fs, weight: i === 0 ? 700 : 400, align: "left", baseline: "top" }));
@@ -90,5 +93,10 @@ export function drawCrosshair(ctx: OverlayContext, out: Prim[], pointer: { x: nu
   const cy = Math.round(pointer.y) + 0.5;
   out.push({ t: "segments", stroke: th.crosshair, width: 1, dash: [4, 4], data: [cx, 0, cx, ph, 0, cy, w, cy] });
   out.push({ t: "text", x: w + 4, y: cy, text: formatPrice(ctx.price(pointer.y), ctx.decimals), color: th.onAccent, size: fs, align: "left", baseline: "middle", bg: th.labelBg, pad: 4 });
-  if (bar) out.push({ t: "text", x: cx, y: ph + TIME_AXIS_H / 2, text: fullTime(bar.time, ctx.interval), color: th.onAccent, size: fs, align: "center", baseline: "middle", bg: th.labelBg, pad: 4 });
+  if (bar) {
+    const text = fullTime(bar.time, ctx.interval);
+    const half = ctx.measure(text, fs) / 2 + 4;
+    const x = Math.max(half, Math.min(cx, w - half));
+    out.push({ t: "text", x, y: ph + TIME_AXIS_H / 2, text, color: th.onAccent, size: fs, align: "center", baseline: "middle", bg: th.labelBg, pad: 4 });
+  }
 }

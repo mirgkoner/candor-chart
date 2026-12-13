@@ -6,6 +6,7 @@
 import type { ChartEvents, Description, EngineOptions, Listener, ThemeInput } from "../core/api.js";
 import { ChartEngine, resolveTheme } from "../core/engine.js";
 import type { Overlay } from "../core/overlay.js";
+import type { Drawdown } from "../core/drawdown.js";
 import type { Bar, FeedStats, Gap, Tick, UpdateResult } from "../core/types.js";
 import { createMeasureText, paint } from "../render/canvas.js";
 
@@ -49,9 +50,10 @@ export type Integrity = FeedStats & { gaps: Gap[] };
 export type { Description };
 
 export interface Chart {
-  setHistory(bars: readonly Bar[]): void;
+  /** An optional inclusive cutoff marks the provisional tail. Null means no settled bars. */
+  setHistory(bars: readonly Bar[], confirmedThrough?: number | null): void;
   /** Merge older or backfilled bars; returns how many bars filled a slot that had none. */
-  mergeHistory(bars: readonly Bar[]): number;
+  mergeHistory(bars: readonly Bar[], confirmedThrough?: number | null): number;
   pushTick(tick: Tick): UpdateResult;
   pushBar(bar: Bar): UpdateResult;
   setTimeframe(seconds: number): void;
@@ -76,6 +78,8 @@ export interface Chart {
   addOverlay(overlay: Overlay): () => void;
   /** Plain-data description of what the chart currently shows (see the engine). */
   describe(): Description;
+  /** Worst peak-to-trough decline in visible base closes, stopping at each missing interval. */
+  drawdown(): Drawdown | null;
   on<K extends keyof ChartEvents>(event: K, cb: Listener<ChartEvents[K]>): () => void;
   /** Set the size in CSS px. Needed only with autoSize: false. */
   resize(width: number, height: number): void;
@@ -542,8 +546,8 @@ export function createChart(container: HTMLElement, options: ChartOptions): Char
   };
 
   const chart: Chart = {
-    setHistory: (bars) => act(() => engine.setHistory(bars), undefined),
-    mergeHistory: (bars) => act(() => engine.mergeHistory(bars), 0),
+    setHistory: (bars, through) => act(() => { announced = ""; engine.setHistory(bars, through); }, undefined),
+    mergeHistory: (bars, through) => act(() => engine.mergeHistory(bars, through), 0),
     pushTick: (tick) => live(() => engine.pushTick(tick)),
     pushBar: (bar) => live(() => engine.pushBar(bar)),
     setTimeframe: (seconds) =>
@@ -563,11 +567,17 @@ export function createChart(container: HTMLElement, options: ChartOptions): Char
         background = engine.getTheme().background;
         wrapper.style.background = background;
       }, undefined),
-    addOverlay: (overlay) => act(() => engine.addOverlay(overlay), () => {}),
+    addOverlay: (overlay) => {
+      if (destroyed) return () => {};
+      const remove = engine.addOverlay(overlay);
+      schedule();
+      return () => act(remove, undefined);
+    },
     setAnchor: (time) => act(() => engine.setAnchor(time), undefined),
     setCrosshair: (time, price) => act(() => engine.setCrosshair(time, price), undefined),
     getAnchor: () => (destroyed ? null : engine.getAnchor()),
     describe: () => (destroyed ? finalDescription! : engine.describe()),
+    drawdown: () => (destroyed ? null : engine.drawdown()),
     on: (event, cb) => (destroyed ? () => {} : engine.on(event, cb)),
     resize: (width, height) => {
       if (destroyed) return;

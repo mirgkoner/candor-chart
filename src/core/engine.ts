@@ -6,6 +6,7 @@ import type { ChartEvents, CrosshairInfo, Description, Engine, EngineOptions, Li
 import type { Bar, FeedStats, Gap, Tick, UpdateResult } from "./types.js";
 import type { MeasureText, Prim, Scene } from "./scene.js";
 import { Series, align } from "./series.js";
+import { drawdown } from "./drawdown.js";
 import { TimeframeView, type AggregatedBar } from "./aggregate.js";
 import * as ts from "./timescale.js";
 import { formatPrice, padRange, priceDecimals, priceToY, yToPrice, type PriceRange } from "./pricescale.js";
@@ -134,13 +135,15 @@ export class ChartEngine implements Engine {
 
   // ---------------------------------------------------------------- data
 
-  setHistory(bars: readonly Bar[]) {
+  setHistory(bars: readonly Bar[], confirmedThrough?: number | null) {
     if (this.destroyed) return;
-    this.base.setHistory(bars);
+    this.base.setHistory(bars, confirmedThrough);
     // New data, usually a new symbol: nothing tied to the old prices or the old feed survives.
     this.requestedHistoryBefore = Infinity;
     this.manualRange = null;
     this.newBarsWhileAway = 0;
+    this.pointer = null;
+    this.drag = null;
     this.anchor = null;
     this.anchorBeforeTaps = [];
     this.lastLiveAt = 0;
@@ -150,10 +153,10 @@ export class ChartEngine implements Engine {
     this.invalidate();
   }
 
-  mergeHistory(bars: readonly Bar[]): number {
+  mergeHistory(bars: readonly Bar[], confirmedThrough?: number | null): number {
     if (this.destroyed) return 0;
     let n = 0;
-    this.keepAnchor(() => (n = this.base.mergeHistory(bars)));
+    this.keepAnchor(() => (n = this.base.mergeHistory(bars, confirmedThrough)));
     this.invalidate();
     return n;
   }
@@ -411,7 +414,8 @@ export class ChartEngine implements Engine {
     if (i < 0 || i >= bars.length) return;
     this.anchorBeforeTaps = [...this.anchorBeforeTaps.slice(-1), this.anchor];
     this.tapsSinceRecord = 0;
-    this.anchor = bars[i].time;
+    // Pin the actual close the user clicked, including a partially formed higher timeframe.
+    this.anchor = this.base.at(this.base.lowerBound(bars[i].time + this.tf) - 1)!.time;
     this.invalidate();
   }
 
@@ -453,32 +457,46 @@ export class ChartEngine implements Engine {
     if (this.anchor === null || !bars.length) return null;
     const a = indexAtOrAfter(bars, Math.floor(this.anchor / this.tf) * this.tf);
     const b = Math.max(0, Math.min(bars.length - 1, to));
-    const lo = Math.min(a, b);
-    const hi = Math.max(a, b);
-    // The reference is the close of the anchored base bar, so the reading does not change with
-    // the timeframe: on 1h the anchor sits in a bucket, but still means that minute's close.
-    const ref = this.base.at(this.base.indexOf(this.anchor))?.close ?? bars[a].close;
-    let best = -Infinity;
-    let worst = Infinity;
-    for (let i = lo; i <= hi; i++) {
-      best = Math.max(best, bars[i].high);
-      worst = Math.min(worst, bars[i].low);
+    const start = this.base.indexOf(this.anchor);
+    const end = this.base.lowerBound(bars[b].time + this.tf) - 1;
+    const ref = this.base.at(start)!.close;
+    const targetTime = this.base.at(end)!.time;
+    const seconds = Math.abs(targetTime - this.anchor);
+    // Close to close: the earlier candle's wick happened before the measured interval.
+    let best = Math.max(ref, bars[b].close);
+    let worst = Math.min(ref, bars[b].close);
+    for (let i = Math.min(start, end) + 1; i <= Math.max(start, end); i++) {
+      const bar = this.base.at(i)!;
+      best = Math.max(best, bar.high);
+      worst = Math.min(worst, bar.low);
     }
     const target = bars[b].close;
     return {
       fromIndex: a,
       toIndex: b,
-      fromTime: bars[a].time,
-      toTime: bars[b].time,
+      fromTime: this.anchor,
+      toTime: targetTime,
       fromPrice: ref,
       toPrice: target,
       change: target - ref,
       changePct: ((target - ref) / ref) * 100,
-      bars: hi - lo,
-      seconds: Math.abs(bars[b].time - bars[a].time),
+      bars: Math.abs(b - a),
+      seconds,
+      missing: Math.round(seconds / this.base.interval) - Math.abs(end - start),
       maxUpPct: ((best - ref) / ref) * 100,
       maxDownPct: ((worst - ref) / ref) * 100,
     };
+  }
+
+  /** Analyse the base closes under the visible candles, excluding the renderer's overscan. */
+  drawdown() {
+    const bars = this.bars();
+    const w = this.plotW();
+    if (!w || !this.height || !bars.length) return null;
+    const first = bars[Math.max(0, Math.ceil(ts.xToIndex(0, this.view, w)))];
+    const last = bars[Math.min(bars.length - 1, Math.floor(this.view.rightIndex))];
+    if (!first || !last) return null;
+    return drawdown(this.base, this.base.lowerBound(first.time), this.base.lowerBound(last.time + this.tf) - 1);
   }
 
   /**
@@ -500,7 +518,7 @@ export class ChartEngine implements Engine {
     const last = bars[to];
     const newest = bars[bars.length - 1];
     // Only the base bars under the visible window are scanned, however long the series is.
-    const gapsVisible = first && last ? this.base.gaps(this.base.lowerBound(first.time), this.base.lowerBound(last.time + this.tf)) : [];
+    const gapsVisible = first && last ? this.base.gaps(this.base.lowerBound(first.time) + 1, this.base.lowerBound(last.time + this.tf) - 1) : [];
     const anchor = this.anchor === null ? null : this.measureFrom(bars.length - 1);
     const stale = this.isStale();
     // One plain sentence per fact, for screen readers and language models.
@@ -513,9 +531,10 @@ export class ChartEngine implements Engine {
       text.push(`Visible range ${formatPrice(lo, d)} to ${formatPrice(hi, d)}, ${pct >= 0 ? "up" : "down"} ${Math.abs(pct).toFixed(2)}% across them.`);
       text.push(`Last price ${formatPrice(newest.close, d)}${newest.confirmed ? "" : ", bar still forming"}.`);
       if (missing) text.push(`${missing} bar${missing > 1 ? "s" : ""} missing in ${gapsVisible.length} gap${gapsVisible.length > 1 ? "s" : ""}.`);
-      if (provisional > 1) text.push(`${provisional} visible bars are built from the live stream and not yet confirmed by history.`);
+      if (provisional) text.push(`${provisional} visible bar${provisional === 1 ? " is" : "s are"} awaiting confirmation.`);
       if (stale) text.push(`The feed is stale: no update for ${Math.floor(this.now - this.lastLiveAt)} seconds.`);
       if (anchor) text.push(`Since the anchor at ${fullTime(anchor.fromTime, this.tf)}: ${anchor.changePct >= 0 ? "+" : ""}${anchor.changePct.toFixed(2)}%, best ${anchor.maxUpPct.toFixed(2)}%, worst ${anchor.maxDownPct.toFixed(2)}%.`);
+      if (anchor?.missing) text.push(`Partial measurement. ${anchor.missing} missing base intervals.`);
     } else text.push(bars.length ? "Data is loaded but nothing is visible: the chart has no size." : "No data loaded.");
     return {
       summary: text.join(" "),

@@ -38,7 +38,8 @@ export function aggregate(series: Series, interval: number, from = 0, to = serie
   if (cur) {
     // The newest bucket may legitimately be incomplete because it is still forming.
     const isNewest = to === series.length - 1;
-    cur.coverage = isNewest ? 1 : Math.min(1, count / ratio);
+    const expected = isNewest ? 1 + (series.at(to)!.time - cur.time) / series.interval : ratio;
+    cur.coverage = Math.min(1, count / expected);
   }
   return out;
 }

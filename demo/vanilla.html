@@ -18,11 +18,14 @@
   a { color: var(--accent); text-underline-offset: 2px; display: inline-block; padding: 10px 0; }
   a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   #chart { flex: 1; min-height: 0; }
+  #notice { font: 12px/1.4 monospace; padding: 4px 12px; color: var(--ink); border-bottom: 1px solid var(--rule); }
+  p[hidden] { display: none; }
 </style>
 </head>
 <body>
 <p><span><b>Candor</b>, vanilla JS. One <code>&lt;script&gt;</code> tag, no build step, about 15 lines.</span>
   <a href="?theme=paper">paper</a><a href="?theme=ink">ink</a><a href="/" id="back">Live demo</a></p>
+<div id="notice" role="status">Loading history…</div>
 <div id="chart"></div>
 <script src="/dist/lib/candor.iife.js"></script>
 <script>
@@ -33,20 +36,24 @@
   const theme = dark ? "ink" : "paper";
   document.documentElement.dataset.theme = theme;
   const chart = Candor.createChart(document.getElementById("chart"), { interval: 60, theme });
+  const notice = document.getElementById("notice");
   fetch("/api/history?outputsize=1000&symbol=" + encodeURIComponent(symbol))
-    .then((r) => r.json())
-    .then(({ bars }) => {
-      chart.setHistory(bars);
+    .then((r) => r.ok ? r.json() : Promise.reject())
+    .then(({ bars, source, reconciledThrough }) => {
+      notice.textContent = symbol + (source === "mock" ? " · SIMULATED DATA" : " · Twelve Data");
+      chart.setHistory(bars, reconciledThrough);
       const ws = new WebSocket(location.origin.replace(/^http/, "ws") + "/ws");
       ws.onopen = () => ws.send(JSON.stringify({ op: "sub", symbol }));
       ws.onmessage = (e) => {
         const m = JSON.parse(e.data);
-        if (m.type === "tick") chart.pushTick({ time: m.time, price: m.price, seq: m.seq });
+        if (m.type === "tick") chart.pushTick(m);
+        if (m.type === "source" || (m.type === "subscribed" && m.source !== source)) location.reload();
       };
-    });
+      ws.onclose = () => notice.textContent += " · Disconnected. Reload to resume.";
+    }).catch(() => notice.textContent = "History unavailable. Reload to retry.");
 
   // Page chrome only: keep the symbol and an explicit theme in the links, hide the caption inside an iframe.
-  for (const a of document.querySelectorAll("a[href^='?theme=']")) a.href += "&symbol=" + symbol;
+  for (const a of document.querySelectorAll("a[href^='?theme=']")) a.href += "&symbol=" + encodeURIComponent(symbol);
   if (query.get("theme")) document.getElementById("back").href = "/?theme=" + theme;
   if (window.top !== window) document.querySelector("p").hidden = true;
 </script>

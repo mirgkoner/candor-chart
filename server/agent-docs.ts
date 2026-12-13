@@ -15,8 +15,9 @@ and /api/history all carry it, and notice is "SIMULATED DATA: ..." whenever any 
 ## Endpoints
 - GET /api/symbols : {feed, degraded, degradedReason, notice, symbols:[{symbol, source, price, time, seq, reconciledThrough}]}
 - GET /api/quote?symbol=BTC/USD : {symbol, price, time, seq, source}, the last live price
-- GET /api/history?symbol=BTC/USD&interval=1min&outputsize=500 : {symbol, interval, source, reconciledThrough, more, bars:[{time,open,high,low,close,volume}]}
-  - interval: 1min, 5min, 15min, 30min, 1h, 4h, 1day. time is the bar open. Coarser intervals are
+- GET /api/history?symbol=BTC/USD&interval=1min&outputsize=500 : {symbol, interval, source, snapshotSeq, reconciledThrough, more, bars:[{time,open,high,low,close,volume}]}
+  - snapshotSeq: latest sequence seen by the relay. When loading the live edge, replay only newer buffered ticks.
+  - interval: 1min, 5min, 15min, 30min, 1h, 2h, 4h, 1day. time is the bar open. Coarser intervals are
     rolled up from the stored 1-minute bars (about 41 days at most), so they reach less far back.
   - end_date / start_date (inclusive): Unix seconds or "YYYY-MM-DD HH:mm:ss" UTC. Page left with end_date = oldest time - 1.
   - reconciledThrough: open time of the newest closed 1-minute bar confirmed against Twelve Data
@@ -123,7 +124,7 @@ export const openapi = {
         summary: "OHLC bars, oldest first. Every interval is rolled up from stored 1-minute bars",
         parameters: [
           symbol,
-          { name: "interval", in: "query", schema: { type: "string", enum: ["1min", "5min", "15min", "30min", "1h", "4h", "1day"], default: "1min" } },
+          { name: "interval", in: "query", schema: { type: "string", enum: ["1min", "5min", "15min", "30min", "1h", "2h", "4h", "1day"], default: "1min" } },
           { name: "outputsize", in: "query", schema: { type: "integer", default: 1000, minimum: 1, maximum: 5000 } },
           date("start_date"),
           date("end_date"),
@@ -132,6 +133,7 @@ export const openapi = {
           "200": json({
             symbol: { type: "string" },
             interval: { type: "string" },
+            snapshotSeq: { type: "integer", description: "Latest tick sequence at snapshot time" },
             source,
             reconciledThrough,
             more: { type: "boolean", description: "Older bars may exist (page with end_date)" },

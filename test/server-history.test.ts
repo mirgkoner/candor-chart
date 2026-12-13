@@ -110,3 +110,13 @@ test("mock mode: every closed bar counts as reconciled", async (t) => {
   history.store.applyTick(SYM, T0 + 30, 100);
   assert.equal(history.reconciledThrough(SYM), T0 - 60);
 });
+
+test("an exhausted upstream still allows paging through older bars already in memory", async (t) => {
+  const { up, history } = setup(t);
+  up.bars = [bar(T0 - 120, 10), bar(T0 - 60, 11), bar(T0, 12)];
+  await history.reconcile(SYM);
+  const query = { symbol: SYM, interval: "1min", outputsize: 4 };
+  assert.equal((await history.get(query)).more, false);
+  assert.equal((await history.get({ ...query, outputsize: 2 })).more, true);
+  assert.equal((await history.get({ ...query, end: T0 - 120 })).more, false);
+});

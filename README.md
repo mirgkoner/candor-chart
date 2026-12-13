@@ -1,7 +1,12 @@
 # Candor
 
 A real-time candlestick chart written from scratch for the Twelve Data hackathon (13 Dec 2026).
-TypeScript, Canvas 2D, no runtime dependencies, no framework. 15.4 KB minified and gzipped (15,776 bytes).
+TypeScript, Canvas 2D, no runtime dependencies, no framework. The minified script build is about 16.3 KiB gzipped.
+
+**How much can one missing minute hide?** Choose **Replay a missing minute** in the demo.
+The largest observed drop is 3.64%. Restore the missing close and it becomes 10%.
+This is a labelled, repeatable simulation running in a second chart. The main feed keeps flowing.
+To explore your own window, drag the chart and choose **Show on chart** under **Maximum drawdown**.
 
 **Live demo:** https://tape-chart-15912.azurewebsites.net
 
@@ -26,7 +31,7 @@ const chart = createChart(document.getElementById("chart")!, {
   theme: "paper",                       // or "ink", or your own colours
 });
 
-chart.setHistory(bars);                 // [{ time, open, high, low, close, volume? }], time in UTC seconds
+chart.setHistory(bars);                 // [{ time, open, high, low, close, volume }], time in UTC seconds
 socket.onmessage = (e) => {
   const t = JSON.parse(e.data);
   const result = chart.pushTick({ time: t.time, price: t.price, seq: t.seq });
@@ -37,7 +42,8 @@ chart.on("gap", (g) => fetchBars(g.from, g.to).then((b) => chart.mergeHistory(b)
 chart.on("needHistory", ({ before }) => fetchBarsBefore(before).then((b) => chart.mergeHistory(b)));
 
 chart.setTimeframe(3600);
-const left = chart.destroy();           // { listeners: 0, observers: 0, rafs: 0, timers: 0, canvases: 0 }
+const risk = chart.drawdown();          // uses the underlying minute closes even at 1h
+// When unmounting, call chart.destroy() to release listeners, observers, frames, timers and canvases.
 ```
 
 Without a bundler:
@@ -57,20 +63,26 @@ scrolling article on a phone, `touchScroll: "page"` leaves vertical swipes to th
 
 | Method | Notes |
 |---|---|
-| `setHistory(bars)` | Replaces everything. Bars are sorted, aligned to the interval and de-duplicated. |
-| `mergeHistory(bars)` | Backfill after a reconnect, or older pages. The view does not move. Returns bars inserted. |
+| `setHistory(bars, confirmedThrough?)` | Replaces the series. Bars are sorted, aligned and de-duplicated. |
+| `mergeHistory(bars, confirmedThrough?)` | Backfill after a reconnect, or older pages. Preserves the viewport and returns the number of inserted bars. |
 | `pushTick(tick)` / `pushBar(bar)` | Live updates. Always return an `UpdateResult`; nothing is dropped silently. |
 | `setTimeframe(seconds)` | Local aggregation, no network. The time at the centre of the plot stays there. |
-| `fitContent()`, `scrollToLive()` | |
+| `fitContent()`, `scrollToLive()` | Fits the history down to the minimum spacing, or returns to the live edge. |
 | `setAnchor(time \| null)`, `getAnchor()` | The pinned measurement, also set by clicking a candle. |
 | `setCrosshair(time \| null, price?)` | For syncing two charts. |
 | `setTheme("paper" \| "ink" \| {...})` | At runtime. |
 | `addOverlay({ below, above, overlay })` | Draw your own layer from the visible bars. Returns a remover. |
 | `stats()`, `gaps()`, `integrity()` | Counters: applied, duplicates, late, invalid, revised, gaps detected and filled. |
 | `describe()` | What is on screen, as data and as one plain-English paragraph. |
+| `drawdown()` | Visible close-to-close drawdown, recovery, coverage and up to 96 profile bins. Returns `null` without a visible candle. |
 | `on(event, cb)` | `update`, `gap`, `needHistory`, `crosshair`, `timeframe`. Returns an unsubscribe function. |
 | `resize(w, h)` | Only with `autoSize: false`. |
 | `destroy()` | Releases everything and returns what is left (all zeros). Later calls are no-ops. |
+
+For a relay snapshot, pass `page.reconciledThrough` as the second argument. This inclusive UTC
+cutoff marks subsequent bars provisional. Explicit `null` leaves all incoming bars provisional.
+Omitting it accepts the page as history and allows ticks to update its newest bar. Gap counts
+reset on `setHistory`. Update counters cover the lifetime of the chart.
 
 Keyboard, when the chart has focus: arrows pan and zoom, `+`/`-` zoom, `Home` fits, `End` returns
 to live, `A` restores auto scale, `Esc` clears the measurement. Touch: one finger pans, two pinch,
@@ -95,12 +107,13 @@ chart.addOverlay({
 One indicator ships with the library, written as exactly such an overlay
 ([src/overlays/ema.ts](src/overlays/ema.ts)): `chart.addOverlay(ema(20, { color: "#e08a00" }))`.
 The demo draws EMA 20 and EMA 50 and lets you switch each off. The average is warmed up over the
-five periods before the visible range, so its cost per frame depends on what is on screen.
+five periods before the visible range. A gap or partial bucket restarts the warmup.
 
 ## What happens to a messy feed
 
-The same set of events gives the same bars in any order and with any repetition. The property
-tests shuffle one set of ticks a few hundred ways and compare the output.
+The property tests shuffle a set of ticks a few hundred ways and compare the output.
+Duplicate tracking covers the last 1,024 accepted tick IDs. Open and close ordering metadata
+covers up to 5,000 provisional bars. For older replays use authoritative history.
 
 | Event | Result |
 |---|---|
@@ -116,7 +129,7 @@ tests shuffle one set of ticks a few hundred ways and compare the output.
 Rejected alternatives, and the bugs the tests found in the first version, are in
 [DECISIONS.md](DECISIONS.md).
 
-## Two things TradingView makes awkward
+## What the chart can tell you
 
 **1. The chart tells you which candles to trust.** A bar built from a stream that may have lost
 ticks is drawn lighter than one confirmed by history, and the legend says so. Missing bars are a
@@ -136,7 +149,14 @@ panning, zooming and timeframe switches. TradingView's measure tool is a drag th
 time; this one answers "how far has it moved since that candle, and how bad did it get in between"
 and keeps answering.
 
-Also: `describe()` returns the visible window as structured data plus a paragraph of text. The same
+**3. Which fall was the deepest, and when did it recover?** `drawdown()` compares each base
+close with its previous running peak. The first later close at or above that peak is the
+recovery. A gap starts a fresh run. If a gap interrupted the winning decline, recovery is
+unknown. With missing data the result describes observed runs only. The demo gives the time
+from peak to trough and from trough to recovery. Times identify each minute by its open in UTC.
+An unconfirmed close may change the result. On a coarse chart both endpoints can land in one candle.
+
+`describe()` returns the visible window as structured data plus a paragraph of text. The same
 output feeds an `aria-live` region for screen readers, lets the harness assert behaviour without
 reading pixels, and gives an AI agent something better than a screenshot.
 
@@ -231,7 +251,7 @@ timeframe is aggregated from 1-minute bars in the browser.
 
 **Size**, minified and gzipped, from the bundlephobia API on the same date: uPlot 1.6.32 is 21.9 KB,
 Lightweight Charts 5.4.0 is 62.4 KB, Highcharts 13.1.1 core is 101.9 KB, amCharts 5.25.1 core is
-132.0 KB, ECharts 6.1.0 is 368.0 KB. Candor is 15.4 KB, and does far less than any of them.
+132.0 KB, ECharts 6.1.0 is 368.0 KB. Candor's standalone script is about 16.3 KiB gzipped.
 
 ## Architecture
 
@@ -266,9 +286,11 @@ Short of a port, the chart runs today inside a WebView: `embed.html` is that cas
 ## Data hygiene
 
 - Bars live in a private store inside the `createChart` closure. Nothing goes on `window`, in
-  `data-*` attributes or in DOM text. The script build exposes one global, `Candor.createChart`.
-- Each frame touches only the visible bars. `describe()` and the `crosshair` event return the
-  visible window or a single bar, never the series.
+  `data-*` attributes or in DOM text as a raw series. The script build exposes one global,
+  `Candor`, with `createChart` and `ema`.
+- Candle painting is limited to the viewport. The EMA reads a bounded warmup, an active
+  measurement reads the selected span, and drawdown scans visible base closes. Treat overlay
+  code as trusted because it can inspect the aggregated bars.
 - The demo loads 1,500 one-minute bars and pages further back only when the view needs them.
 - `destroy()` drops the data along with everything else.
 
@@ -284,7 +306,7 @@ authentication because it is a demo.
 npm install
 npm run build
 npm start          # http://localhost:3000, simulated feed unless TWELVEDATA_API_KEY is set in .env
-npm test           # 99 tests: update rules, aggregation, scales, engine, golden display list, purity, relay
+npm test           # update rules, drawdown, aggregation, scales, engine, golden display list, purity, relay
 ```
 
 `npm run dev` rebuilds on change. The simulated feed is labelled as such in the page.
@@ -295,8 +317,7 @@ The relay exposes `/ws` (ticks, with a per-connection chaos mode), `/api/history
 
 ## About this build
 
-One day, one person, and an AI coding agent (Claude Code) that wrote most of the code under
-direction. The session transcripts are available to the organisers. The first commit predates the
+Built in one day with Claude Code and Codex. The first commit predates the
 brief and used React with Lightweight Charts; it was deleted the moment the brief said to build
 our own, and the history shows that.
 

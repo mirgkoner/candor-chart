@@ -24,3 +24,13 @@ test("ema overlay: draws nothing for an empty view", () => {
   ema(3, { color: "#000" }).above!({ bars: [], from: 0, to: -1 } as unknown as OverlayContext, out);
   assert.equal(out.length, 0);
 });
+
+test("the EMA breaks at a missing minute and warms up from the next close", () => {
+  const bars = [0, 1, 2, 4, 5, 6].map(i => ({ time: i * 60, close: i < 3 ? 10 : 50, coverage: 1 }));
+  const ctx = { bars, from: 0, to: 5, interval: 60, x: Number, y: Number } as unknown as OverlayContext;
+  const out: Prim[] = [];
+  ema(2, { color: "#000" }).above!(ctx, out);
+  assert.deepEqual(out.map(p => p.t === "polyline" && p.data), [[1, 10, 2, 10], [4, 50, 5, 50]]);
+  assert.throws(() => ema(2.5, { color: "#000" }), RangeError);
+  assert.throws(() => emaValues([1], 0, 0, 0), RangeError);
+});

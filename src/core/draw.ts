@@ -162,7 +162,8 @@ export function drawCandles(ctx: OverlayContext, out: Prim[]) {
     const top = Math.round(Math.min(yo, yc));
     const h = Math.max(1, Math.round(Math.abs(yc - yo)));
     if (ctx.spacing >= 3) wicks[k].push(x, Math.round(ctx.y(b.high)), x, Math.round(ctx.y(b.low)));
-    bodies[k].push(x - (bw >> 1), top, bw, ctx.spacing >= 3 ? h : Math.max(1, Math.round(ctx.y(b.low) - ctx.y(b.high))));
+    const y = ctx.spacing >= 3 ? top : Math.round(ctx.y(b.high));
+    bodies[k].push(x - (bw >> 1), y, bw, ctx.spacing >= 3 ? h : Math.max(1, Math.round(ctx.y(b.low)) - y));
     if (th.hollowUp && b.close >= b.open && bw >= 3 && h >= 3) hollow.push(x - (bw >> 1) + 1, top + 1, bw - 2, h - 2);
     // A bucket built from fewer base bars than it should hold: flag it, the candle is partial.
     if (b.coverage < 1) partial.push(x - 3, Math.round(ctx.y(b.high)) - 5, x + 3, Math.round(ctx.y(b.high)) - 5);

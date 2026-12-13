@@ -346,6 +346,19 @@ async function runScript() {
   c.setTimeframe(60);
   const s = c.stats();
   rows.push(check("stats() duplicates / late / invalid / revised", "13 / 2 / 3 / 1", `${s.duplicates} / ${s.late} / ${s.invalid} / ${s.revised}`));
+  const path = [110, 106, 99, 104, 111].map((close, i) => ({
+    time: T + i * 60, open: close, high: close, low: close, close, volume: 0,
+  }));
+  c.setHistory(path.filter((_, i) => i !== 2), T + 180);
+  const beforeRepair = c.drawdown();
+  rows.push(check("Drawdown stops at a gap", "-3.64", beforeRepair?.changePct.toFixed(2) ?? "missing"));
+  rows.push(check("Only the tail is provisional", 1, beforeRepair?.provisional ?? "missing"));
+  c.mergeHistory([path[2]]);
+  c.setTimeframe(300);
+  const afterRepair = c.drawdown();
+  rows.push(check("Backfill reveals the drop even at 5m", -10, afterRepair?.changePct ?? "missing"));
+  rows.push(check("Recovery is a base close", T + 240, afterRepair?.recovery?.time ?? "missing"));
+  c.setTimeframe(60);
   c.fitContent();
   table("script-table", rows, true);
   summary("script-summary", rows);
@@ -829,6 +842,7 @@ async function runHygiene() {
       after = `threw: ${(e as Error).message}`;
     }
     rows.push(check("describe(), gaps() and stats() after destroy() do not throw", "ok", after));
+    rows.push(check("drawdown() releases the visible path on destroy", "null", String(c.drawdown())));
     rows.push(verify("What they return after destroy() stays small", "describe() < 3000 chars, 0 gaps", `describe() ${afterLen} chars, ${afterGaps} gaps`, after === "ok" && afterLen > 0 && afterLen < 3000 && afterGaps === 0));
 
     rows.push(info("role=status text (the describe() summary)", `${(status?.textContent ?? "").length} chars${status?.textContent ? "" : document.hidden ? " (not announced: tab hidden, clock paused)" : " (not announced yet)"}`));

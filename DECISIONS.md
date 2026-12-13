@@ -107,7 +107,7 @@ From comparing TradingView / Lightweight Charts, Highcharts Stock, amCharts 5, E
 3. **`describe()`.** It returns a structured summary of what is on screen (visible range, high and low, change, provisional bars, visible gaps, feed state, anchor measurement) and the same thing as one paragraph of plain English. It serves three readers with one function: test harnesses (assert behaviour without reading pixels or internals), screen readers (the paragraph goes into an `aria-live` region when the newest bar changes or the feed goes stale, not on every tick), and AI agents. It returns only the visible window, never the raw series.
 
 **Left out, on purpose**
-- *Indicators.* Each one is a widget, and the brief penalises half-built widgets. An EMA doesn't make analysis noticeably smarter; the two features above do. `addOverlay()` is where they plug in: an overlay gets the visible bars and the coordinate mappers and appends primitives. The README has a moving average in ten lines, and a test pins that contract.
+- *An indicator catalogue.* One EMA demonstrates the overlay contract. Other indicators can use the same visible range and coordinate mappers.
 - *Drawing tools, multiple panes, multi-symbol % comparison.* Each needs multi-series state and persistence. A % comparison that rebases at a chosen point was my third candidate; it needs a second feed and time alignment (about 3 h). Cut.
 - *Log scale, inertia scrolling, image export.* Cheap one by one, but each widens the test surface.
 - *WebGL, workers, binary WebSocket.* At ~1 event per second and a few thousand visible bars, Canvas2D with batched paths and a dirty-flag scheduler is far from its limits.
@@ -138,7 +138,7 @@ From comparing TradingView / Lightweight Charts, Highcharts Stock, amCharts 5, E
 
 ## 8. Look
 
-Every entry will be made with the same assistants and most will come out as the same dark navy dashboard with rounded cards. The default theme here is "paper": warm off-white, ink-coloured text, hollow rising candles and solid falling ones, as in a printed chart, with one blue accent for the things you can act on. "ink" is the dark counterpart. The demo page follows the same rules: system serif for labels, system monospace with tabular figures for numbers, hairlines instead of boxes, the integrity counters as one footnote line. No web fonts, no icon set, no CSS framework.
+The default library theme, "paper", uses warm off-white, ink-coloured text, hollow rising candles and solid falling ones. "Ink" is its dark counterpart. The demo applies a separate host theme with a navy masthead. The Candor mark encloses two candles. A right margin carries the analysis and feed tools, leaving the price pane free until the reader asks for markers. System fonts avoid reflow during font loading.
 
 - *Colour-only encoding.* Rejected where it was cheap to avoid: hollow against solid distinguishes direction without colour, and unconfirmed bars differ in weight, not hue.
 - *Flashing the price green and red on every tick.* Rejected: at one tick per second it is noise, and it is the first thing that makes a page look like a template.
@@ -151,13 +151,28 @@ The server is not the deliverable, but its choices shape what the chart sees.
 - **The relay stamps each tick with its arrival time and a per-symbol sequence number.** Twelve Data's WebSocket timestamp is the minute of the bar, which is useless for ordering ticks inside it. The sequence number is what makes duplicate detection exact.
 - **The relay owns the 1-minute bars** between REST reconciliations, so a page that connects late gets the same bars as one that was open all along.
 - **Chaos is applied per connection, on the server.** Duplicates, reordering, drops, forced disconnects and "skip a minute" happen to one tab's socket, so the judge can break their own feed without breaking anyone else's, and the chart is tested through the real network path instead of a mocked function call.
-- **Reconnect with exponential backoff and full jitter**, then a REST backfill from the last known bar. Ticks that arrive during the backfill are buffered and replayed after it; the replayed ones are rejected as duplicates.
+- **Reconnect with exponential backoff and full jitter**, then a REST backfill from the last known bar. The relay supplies a per-symbol `snapshotSeq` with history. Only newer buffered ticks are applied to the live edge, so a trade already counted in the snapshot cannot add volume twice.
 - **"Confirmed" has one meaning: reconciled with REST.** Forty seconds into each minute the relay asks `time_series` for the bars that just closed and overwrites its own. The first version asked at ten seconds; measured against the live API, a 1-minute bar shows up in `time_series` between 20 and 40 seconds after it closes, so every bar was confirmed a minute later than it could be. History responses carry `reconciledThrough`; the page loads bars up to that time as confirmed and pushes the later ones as provisional, then asks again 45 seconds after each close. A bar counts as closed five seconds after its minute ends, to let late ticks in.
 - **`/api/health` stays `ok: true` while degraded**, with `degraded` and the reason next to it: the process is healthy, the upstream is not, and a platform probe that restarted the relay would not fix a rejected key.
 - **If the key stops working, the relay switches to a simulated feed and says so**: the page shows "simulated data" next to the price. Silently showing fake prices would be the opposite of everything in section 5.
 
 ## Last hour
 
-- **EMA as an overlay, not in the engine.** `ema(period, { color })` is 45 lines in `src/overlays/`, uses only the public overlay context, and is seeded five periods before the visible range (the seed then weighs under 0.01 %). It shows the extension point carries a real indicator; the engine and the golden display list did not change.
+- **EMA as an overlay.** `ema(period, { color })` uses the public overlay context and a five-period warmup. After a missing or incomplete interval the line breaks until enough consecutive observations exist.
 - **Timeframes stop at 4h (1m, 5m, 15m, 30m, 1h, 2h, 4h).** One-second and weekly candles were considered and left out: every timeframe is aggregated from 1-minute bars, Twelve Data history starts at 1 minute, and a weekly view would need 10,080 base bars per candle. Doing them properly means a second base interval in the relay, which is not a last-hour change.
 - **The demo page brings its own colours** (white page, navy band, filled candles) by passing a theme object. The library defaults stay `paper` and `ink` with hollow rising candles, for the greyscale reason given above.
+
+## Measuring through a data loss
+
+The order of an hourly high and low cannot be inferred from OHLC. We scan the minute closes
+under candles whose centres are on screen. Each gap resets the running peak. The result is the
+largest observed decline in a contiguous run, with the first recovery if observed. It can miss
+intraminute moves. The overview retains the worst decline in each of at most 96 time bins,
+which keeps the output bounded. This calculation runs on demand and costs one pass through
+the selected base bars. The pairwise reference test uses 100 reproducible sparse series.
+
+The replay isolates a fixed example from the live connection. Both use the same public chart
+API. Restoring the missing close with `mergeHistory` changes the observed loss from 3.64% to
+10%. For the separate click-to-measure feature, a tap records the last base close in the
+clicked candle. Its own high and low occurred before that close, so excursions start with
+the next base bar. A partial span reports how many minutes are missing.
