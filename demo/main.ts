@@ -1,10 +1,10 @@
 // Demo page: wires the chart library to the live feed. All network code lives in feed-client.ts;
 // this file only decides what to do with ticks and connection events (buffer, backfill, page left).
-import { createChart, type Bar, type Gap, type ThemeName, type UpdateResult } from "../src/index.js";
+import { createChart, ema, type Bar, type Gap, type Theme, type ThemeName, type UpdateResult } from "../src/index.js";
 import { FeedClient, type ChaosSettings, type FeedTick } from "./feed-client.js";
 
 const BASE = 60;
-const TIMEFRAMES: [string, number][] = [["1m", 60], ["5m", 300], ["15m", 900], ["1h", 3600], ["4h", 14400]];
+const TIMEFRAMES: [string, number][] = [["1m", 60], ["5m", 300], ["15m", 900], ["30m", 1800], ["1h", 3600], ["2h", 7200], ["4h", 14400]];
 // No daily view: every timeframe is aggregated in the browser from 1-minute bars, and 100 daily
 // candles would mean shipping 144,000 of them.
 /** First page of 1-minute history; older pages load when the chart asks (needHistory). */
@@ -26,7 +26,22 @@ if (params.get("embed") === "1") document.body.classList.add("embed");
 
 // The inline script in index.html already resolved ?theme= or the system preference.
 let theme: ThemeName = document.documentElement.dataset.theme === "ink" ? "ink" : "paper";
-const chart = createChart($("chart"), { interval: BASE, timeframes: TIMEFRAMES.map(([, s]) => s), theme });
+// The page brings its own colours instead of the library defaults: a theme is plain data, so
+// a host restyles the chart without touching the library. Candles are filled here; the default
+// themes keep rising candles hollow so direction survives greyscale.
+const CHART_THEMES: Record<ThemeName, Theme> = {
+  paper: {
+    background: "#ffffff", grid: "#eef2f7", text: "#16233a", textMuted: "#6b7a92", up: "#0a9d63", down: "#e0392b",
+    hollowUp: false, provisionalAlpha: 0.45, crosshair: "#4a5a75", axisBg: "#ffffff", accent: "#0b5cab",
+    warn: "#b26a00", onAccent: "#ffffff", labelBg: "#16233a", fontSize: 11,
+  },
+  ink: {
+    background: "#0c1524", grid: "#1a2740", text: "#e6ecf5", textMuted: "#8496b3", up: "#2fd08a", down: "#ff6b5b",
+    hollowUp: false, provisionalAlpha: 0.5, crosshair: "#9fb0c8", axisBg: "#0c1524", accent: "#6fb6ff",
+    warn: "#f0b23e", onAccent: "#0c1524", labelBg: "#e6ecf5", fontSize: 11,
+  },
+};
+const chart = createChart($("chart"), { interval: BASE, timeframes: TIMEFRAMES.map(([, s]) => s), theme: CHART_THEMES[theme] });
 
 // ---------------------------------------------------------------- state
 
@@ -340,6 +355,17 @@ function renderTimeframes(sec = chart.getTimeframe()) {
 }
 
 $("fit").addEventListener("click", () => chart.fitContent());
+
+// Two moving averages, each an overlay that can be switched off from the header.
+for (const b of document.querySelectorAll<HTMLButtonElement>("button[data-ema]")) {
+  const overlay = ema(Number(b.dataset.ema), { color: b.dataset.color! });
+  let remove: (() => void) | null = chart.addOverlay(overlay);
+  b.addEventListener("click", () => {
+    if (remove) { remove(); remove = null; } else remove = chart.addOverlay(overlay);
+    b.setAttribute("aria-pressed", String(remove !== null));
+  });
+}
+
 $("live").addEventListener("click", () => chart.scrollToLive());
 
 // paper / ink: CSS variables for the page, setTheme for the chart, and the choice goes in the URL.
@@ -347,7 +373,7 @@ const themeButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-the
 function renderTheme() {
   document.documentElement.dataset.theme = theme;
   for (const b of themeButtons) b.setAttribute("aria-pressed", String(b.dataset.themeSet === theme));
-  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "ink" ? "#14130f" : "#f6f3ea");
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "ink" ? "#06203f" : "#032d60");
   // Carry an explicit choice to the other demo pages.
   const explicit = new URLSearchParams(location.search).get("theme");
   for (const a of document.querySelectorAll<HTMLAnchorElement>(".links a[href$='.html']")) {
@@ -357,7 +383,7 @@ function renderTheme() {
 for (const b of themeButtons) {
   b.addEventListener("click", () => {
     theme = b.dataset.themeSet === "ink" ? "ink" : "paper";
-    chart.setTheme(theme);
+    chart.setTheme(CHART_THEMES[theme]);
     const p = new URLSearchParams(location.search);
     p.set("theme", theme);
     history.replaceState(null, "", `?${p}`);

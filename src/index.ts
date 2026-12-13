@@ -8,3 +8,5 @@ export type { Theme, ThemeName, ThemeInput, ChartEvents, CrosshairInfo, EngineOp
 export type { Overlay, OverlayContext } from "./core/overlay.js";
 export type { Prim, Scene, MeasureText } from "./core/scene.js";
 export { paint, createMeasureText } from "./render/canvas.js";
+export { ema, emaValues } from "./overlays/ema.js";
+export type { EmaOptions } from "./overlays/ema.js";
