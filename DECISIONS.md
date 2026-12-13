@@ -35,7 +35,8 @@ Principle: **merging is commutative and idempotent.** The same set of events, in
 | Out of order inside the forming bar | high = max, low = min; close moves only if it is the latest tick in time, open only if it is the earliest | close means "last price in time", not "last message received" |
 | Late tick for a closed bar that is still provisional | merged with the same rule, counted as `revised` | the stream built that bar; late data improves it |
 | Late tick for a bar confirmed by history | rejected `late` | REST history is the truth for that bar; one late tick must not overwrite it |
-| Late tick for a slot with no bar (inside a gap) | rejected `late` | one price is not a bar; we wait for history instead of inventing OHLC |
+| Late tick for a slot with no bar (inside a gap) | inserts a provisional bar, drawn as unconfirmed | rejecting it made the result depend on which bar got ticks first; history replaces it later |
+| Two ticks with the same time | ordered by (time, seq, price) | a deterministic tie-break keeps merging commutative |
 | Tick that skips one or more intervals | new bar, gap recorded, `gap` event | the host can backfill; until then the gap is drawn, never hidden |
 | History (`setHistory`, `mergeHistory`) | authoritative, replaces live-built bars, fills gaps | REST bars are complete, the stream may have missed ticks |
 
@@ -110,4 +111,11 @@ From comparing TradingView / Lightweight Charts, Highcharts Stock, amCharts 5, E
 
 - The first scaffold, written before the brief was published, used React and Lightweight Charts. I deleted it when the brief said "build your own"; the server's feed relay survived.
 - First version rejected every tick for a closed bar. That broke the commutativity test: the same ticks in a different order gave different bars. Changed to rule 2 above (merge into provisional bars, reject only against final ones).
+- The property tests found six real bugs in my first core, all fixed and now covered:
+  - Following live drifted one bar per new candle: the view code read the length of an array that the aggregation had already mutated in place. Derived arrays are now copy-on-write.
+  - A revision to an older bar left the 1h bucket containing it stale, because the incremental path rebuilt only the newest bucket.
+  - Backfill confirmed stream-built bars it never sent: a single "confirmed until" watermark can't express that. Confirmation is now per bar.
+  - Late ticks for missing slots made results order-dependent (see the rules table).
+  - Equal-time ticks were resolved by arrival order.
+  - The duplicate window was too small: 64 ids, now 1,024 (about 17 minutes at 1 event per second).
 - A double-click is reported by the browser as two clicks first, and each click set the anchor, so "double-click to go live" never worked. The engine now undoes the anchor changes made by the two taps that make up a double-click.
