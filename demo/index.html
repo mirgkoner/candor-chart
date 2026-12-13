@@ -156,7 +156,7 @@
       <div id="overlay">Loading history</div>
     </div>
     <p class="foot" id="integrity">feed connecting</p>
-    <p class="gestures">drag to pan · wheel or pinch to zoom · click a candle to pin a measurement · double-click to return to live · long-press on touch for the crosshair</p>
+    <p class="gestures">drag to pan · wheel or pinch to zoom · click a candle to pin a measurement, Esc clears it · double-click to return to live · on touch, tap a candle to inspect it</p>
   </div>
   <aside aria-label="Feed controls and log">
     <details id="break">
@@ -174,7 +174,7 @@
         <button id="blackout" title="Drop every tick until the next whole minute has passed">Skip a minute</button>
         <button id="kill" title="Close this tab's socket once">Kill socket</button>
       </div>
-      <p>Skip a minute keeps the socket open and sends nothing until a whole minute has passed. The chart hatches the missing bar as a gap, then the page fills it from history.</p>
+      <p>Skip a minute keeps the socket open and sends nothing until a whole minute has passed. The chart hatches the missing bar as a gap. This page waits four seconds before it asks history to fill it, so you can see it.</p>
       <table>
         <thead><tr><th scope="col">Server did</th><td></td></tr></thead>
         <tbody>

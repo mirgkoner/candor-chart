@@ -43,7 +43,7 @@ export function timeLabel(t: number): { text: string; strong: boolean } {
 export function fullTime(t: number, interval: number): string {
   const d = new Date(t * 1000);
   const date = `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${String(d.getUTCFullYear()).slice(2)}`;
-  return interval >= 86400 ? date : `${date}  ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
+  return interval >= 86400 ? date : `${date} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
 }
 
 export function intervalLabel(sec: number): string {

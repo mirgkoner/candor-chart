@@ -142,7 +142,6 @@ async function fillGap(g: Gap) {
   if (gapRequests.has(key)) return; // asked once already; history may truly have no bars there
   gapRequests.add(key);
   const gen = generation;
-  log(`gap: ${g.bars} missing bar(s) from ${fmtTime(g.from)}`, "warn");
   try {
     // Up to the last missing bar, never the one after it: that may be the bar still forming, and
     // merging it here (no tick buffer) could overwrite a tick that arrived a moment ago.
@@ -290,7 +289,14 @@ feed.on("pong", ({ server }) => {
 });
 feed.on("error", ({ message }) => log(`server: ${message}`, "warn"));
 
-chart.on("gap", (g) => void fillGap(g));
+// A production page would backfill at once. This one waits a few seconds so the hatched slot is
+// on screen long enough to be seen before history fills it.
+const GAP_FILL_DELAY_MS = 4000;
+chart.on("gap", (g) => {
+  const gen = generation;
+  log(`gap: ${g.bars} missing bar(s) from ${fmtTime(g.from)}; asking history in ${GAP_FILL_DELAY_MS / 1000} s`, "warn");
+  setTimeout(() => gen === generation && void fillGap(g), GAP_FILL_DELAY_MS);
+});
 chart.on("needHistory", ({ before }) => void loadOlder(before));
 chart.on("timeframe", ({ seconds }) => {
   renderTimeframes(seconds);

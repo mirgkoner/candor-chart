@@ -38,6 +38,6 @@
     {"t":"text","x":312,"y":11,"text":"-1.04%","color":"#c0341d","size":11,"align":"left","baseline":"middle"},
     {"t":"segments","stroke":"#55504a","width":1,"dash":[4,4],"data":[399.5,0,399.5,374,0,200.5,735,200.5]},
     {"t":"text","x":739,"y":200.5,"text":"93.0510","color":"#fffdf7","size":11,"align":"left","baseline":"middle","bg":"#1c1b18","pad":4},
-    {"t":"text","x":399.5,"y":387,"text":"15 Nov 23  02:23","color":"#fffdf7","size":11,"align":"center","baseline":"middle","bg":"#1c1b18","pad":4}
+    {"t":"text","x":399.5,"y":387,"text":"15 Nov 23 02:23","color":"#fffdf7","size":11,"align":"center","baseline":"middle","bg":"#1c1b18","pad":4}
   ]
 }
