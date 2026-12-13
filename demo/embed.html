@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>TDChart · embedded views</title>
+<style>
+  body { margin: 0; background: #0b0d12; color: #c9d1d9; font: 13px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { padding: 16px; display: grid; gap: 16px; }
+  h1 { font-size: 18px; margin: 0; } p { margin: 4px 0; color: #6e7681; } a { color: #58a6ff; }
+  .bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  button { font: inherit; color: inherit; background: #1c2a3f; border: 1px solid #58a6ff; border-radius: 6px; min-height: 40px; padding: 0 14px; cursor: pointer; }
+  .frame { border: 1px dashed #2f3a4a; border-radius: 6px; overflow: hidden; resize: both; max-width: 100%;
+    transition: width .8s ease, height .8s ease; }
+  .frame iframe { width: 100%; height: 100%; border: 0; display: block; }
+  #size { font-family: ui-monospace, Consolas, monospace; color: #8b949e; }
+  #b { width: 100%; height: 320px; }
+</style>
+</head>
+<body>
+<main>
+  <div>
+    <h1>Embedded views</h1>
+    <p>The full demo inside an iframe whose size keeps changing (drag the corner to resize it yourself), and the
+      15-line vanilla JS page in a second iframe. Each frame is its own document with its own chart instance. <a href="/">Back to the demo</a></p>
+  </div>
+  <div class="bar">
+    <button id="toggle">Pause resizing</button>
+    <span id="size"></span>
+  </div>
+  <div class="frame" id="a" style="width: 900px; height: 420px"><iframe src="/?embed=1&symbol=ETH/USD" title="Live chart, embedded"></iframe></div>
+  <div class="frame" id="b"><iframe src="/vanilla.html?symbol=SOL/USD" title="Vanilla JS chart"></iframe></div>
+</main>
+<script>
+  // Cycle through desktop, tablet and phone-like sizes; the CSS transition makes every step a stream of resizes.
+  const sizes = [[900, 420], [360, 640], [640, 300], [1100, 520], [320, 240], [760, 480]];
+  const a = document.getElementById("a");
+  const label = document.getElementById("size");
+  let i = 0;
+  let running = true;
+  const step = () => {
+    const [w, h] = sizes[i++ % sizes.length];
+    a.style.width = Math.min(w, document.body.clientWidth - 32) + "px";
+    a.style.height = h + "px";
+  };
+  new ResizeObserver(() => (label.textContent = `${Math.round(a.clientWidth)} × ${Math.round(a.clientHeight)} px`)).observe(a);
+  let timer = setInterval(step, 2500);
+  document.getElementById("toggle").onclick = (e) => {
+    running = !running;
+    if (running) timer = setInterval(step, 2500);
+    else clearInterval(timer);
+    e.target.textContent = running ? "Pause resizing" : "Resume resizing";
+  };
+</script>
+</body>
+</html>

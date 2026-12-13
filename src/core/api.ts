@@ -11,21 +11,31 @@ export interface Theme {
   textMuted: string;
   up: string;
   down: string;
+  /** Draw rising candles hollow, so direction doesn't depend on telling red from green. */
+  hollowUp: boolean;
   /** Bars built from the live stream and not yet confirmed by history. */
   provisionalAlpha: number;
   crosshair: string;
   axisBg: string;
   accent: string;
   warn: string;
+  /** Text on top of `up`, `down`, `accent` and `labelBg` fills. */
+  onAccent: string;
+  /** Background of crosshair labels. */
+  labelBg: string;
   fontSize: number;
 }
+
+export type ThemeName = "paper" | "ink";
+/** A built-in theme by name, or overrides on top of the default ("paper"). */
+export type ThemeInput = ThemeName | Partial<Theme>;
 
 export interface EngineOptions {
   /** Base interval of the data you push, in seconds (60 for 1-minute bars). */
   interval: number;
   /** Timeframes offered for switching, in seconds. Each must be a multiple of `interval`. */
   timeframes?: number[];
-  theme?: Partial<Theme>;
+  theme?: ThemeInput;
   /** Decimals for prices; auto from tick size if omitted. */
   priceDecimals?: number;
   /** Seconds without live updates before the chart shows the feed as stale. Default 5. */
@@ -76,6 +86,7 @@ export interface Engine extends GestureInput {
   setSize(width: number, height: number): void;
   /** Wall clock in UTC seconds. The core never reads the time itself. */
   setNow(seconds: number): void;
+  setTheme(theme: ThemeInput): void;
   setAnchor(time: number | null): void;
   getAnchor(): number | null;
   setHistory(bars: readonly Bar[]): void;

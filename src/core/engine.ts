@@ -1,7 +1,7 @@
 // The chart engine: state + layout. Takes data and gestures, produces a Scene.
 // No DOM, no timers, no globals; the platform layer decides when to call render().
 
-import type { ChartEvents, CrosshairInfo, Engine, EngineOptions, Listener, Theme } from "./api.js";
+import type { ChartEvents, CrosshairInfo, Engine, EngineOptions, Listener, Theme, ThemeInput } from "./api.js";
 import type { Bar, FeedStats, Gap, Tick, UpdateResult } from "./types.js";
 import type { MeasureText, Prim, Scene } from "./scene.js";
 import { Series } from "./series.js";
@@ -11,20 +11,56 @@ import { decimalsFor, formatPrice, padRange, priceDecimals, priceToY, ticks, yTo
 import { fullTime, intervalLabel, pickTimeStep, stepBucket, timeLabel } from "./timefmt.js";
 import type { Overlay, OverlayContext } from "./overlay.js";
 
-export const DEFAULT_THEME: Theme = {
-  background: "#0e1117",
-  grid: "#1b2029",
-  text: "#c9d1d9",
-  textMuted: "#6e7681",
-  up: "#26a69a",
-  down: "#ef5350",
-  provisionalAlpha: 0.55,
-  crosshair: "#8b949e",
-  axisBg: "#0e1117",
-  accent: "#58a6ff",
-  warn: "#d29922",
+/**
+ * "paper": the default. A light, print-like chart, because an embedded chart usually sits on a
+ * light page. Direction is encoded by fill (rising hollow, falling solid) as well as hue, so
+ * the chart reads in greyscale, in print, and for red-green colour-blind users.
+ */
+export const PAPER: Theme = {
+  background: "#f6f3ea",
+  grid: "#e6e0d0",
+  text: "#1c1b18",
+  textMuted: "#7d776a",
+  up: "#1f7a4d",
+  down: "#c0341d",
+  hollowUp: true,
+  provisionalAlpha: 0.45,
+  crosshair: "#55504a",
+  axisBg: "#f6f3ea",
+  accent: "#1d3fbf",
+  warn: "#a66a00",
+  onAccent: "#fffdf7",
+  labelBg: "#1c1b18",
   fontSize: 11,
 };
+
+/** "ink": the dark counterpart, for terminals and dark pages. */
+export const INK: Theme = {
+  background: "#14130f",
+  grid: "#24221c",
+  text: "#e8e3d6",
+  textMuted: "#8a8475",
+  up: "#5fbf8f",
+  down: "#e8674f",
+  hollowUp: true,
+  provisionalAlpha: 0.5,
+  crosshair: "#a39d8e",
+  axisBg: "#14130f",
+  accent: "#8fa8ff",
+  warn: "#e0a83a",
+  onAccent: "#14130f",
+  labelBg: "#e8e3d6",
+  fontSize: 11,
+};
+
+export const THEMES = { paper: PAPER, ink: INK } as const;
+export const DEFAULT_THEME = PAPER;
+
+export function resolveTheme(t?: ThemeInput): Theme {
+  if (!t) return { ...DEFAULT_THEME };
+  if (typeof t === "string") return { ...THEMES[t] };
+  return { ...DEFAULT_THEME, ...t };
+}
 
 const TIME_AXIS_H = 26;
 const VOLUME_FRACTION = 0.16;
@@ -38,7 +74,7 @@ export class ChartEngine implements Engine {
   private readonly views = new Map<number, TimeframeView>();
   private tf: number;
   private readonly timeframes: number[];
-  private readonly theme: Theme;
+  private theme: Theme;
   private readonly measure: MeasureText;
   private readonly fixedDecimals?: number;
   private overlays: Overlay[] = [];
@@ -77,10 +113,19 @@ export class ChartEngine implements Engine {
     this.tf = opts.interval;
     this.timeframes = (opts.timeframes ?? [opts.interval]).filter((t) => t % opts.interval === 0);
     if (!this.timeframes.includes(opts.interval)) this.timeframes.unshift(opts.interval);
-    this.theme = { ...DEFAULT_THEME, ...opts.theme };
+    this.theme = resolveTheme(opts.theme);
     this.measure = opts.measureText;
     this.fixedDecimals = opts.priceDecimals;
     this.staleAfter = opts.staleAfterSeconds ?? 5;
+  }
+
+  setTheme(theme: ThemeInput) {
+    this.theme = resolveTheme(theme);
+    this.axisW = MIN_AXIS_W;
+    this.invalidate();
+  }
+  getTheme(): Theme {
+    return { ...this.theme };
   }
 
   // ---------------------------------------------------------------- clock
@@ -608,7 +653,7 @@ export class ChartEngine implements Engine {
       const yy = Math.max(8, Math.min(ph - 8, y));
       if (y >= 0 && y <= ph) main.push({ t: "segments", stroke: col, width: 1, dash: [2, 3], data: [0, Math.round(y), w, Math.round(y)] });
       const arrow = y < 0 ? "▲ " : y > ph ? "▼ " : "";
-      main.push({ t: "text", x: w + 4, y: yy, text: arrow + formatPrice(last.close, ctx.decimals), color: "#fff", size: fs, weight: 600, align: "left", baseline: "middle", bg: col, pad: 4 });
+      main.push({ t: "text", x: w + 4, y: yy, text: arrow + formatPrice(last.close, ctx.decimals), color: th.onAccent, size: fs, weight: 600, align: "left", baseline: "middle", bg: col, pad: 4 });
       const cd = this.countdown();
       if (cd && !stale && y >= 0 && y <= ph) main.push({ t: "text", x: w + 4, y: yy + fs + 8, text: cd, color: th.textMuted, size: fs - 1, align: "left", baseline: "middle", bg: th.axisBg, pad: 3 });
     }
@@ -622,7 +667,7 @@ export class ChartEngine implements Engine {
       const tw = this.measure(text, fs, 600) + 20;
       this.pill = { x: w - tw - 10, y: ph - 34, w: tw, h: 24 };
       main.push({ t: "rect", ...this.pill, fill: th.accent, radius: 12 });
-      main.push({ t: "text", x: this.pill.x + tw / 2, y: this.pill.y + 12, text, color: "#fff", size: fs, weight: 600, align: "center", baseline: "middle" });
+      main.push({ t: "text", x: this.pill.x + tw / 2, y: this.pill.y + 12, text, color: th.onAccent, size: fs, weight: 600, align: "center", baseline: "middle" });
     }
 
     // Legend: symbol-agnostic; the host shows the symbol. Timeframe + OHLC of hovered or last bar.
@@ -671,6 +716,8 @@ export class ChartEngine implements Engine {
     // Four buckets: up/down × confirmed/provisional. Each becomes one batched draw.
     const bodies: number[][] = [[], [], [], []];
     const wicks: number[][] = [[], [], [], []];
+    // Rising candles are hollow: the body is repainted with the background, 1px inset.
+    const hollow: number[] = [];
     for (let i = from; i <= to; i++) {
       const b = bars[i];
       const k = (b.close >= b.open ? 0 : 1) + (b.confirmed ? 0 : 2);
@@ -681,6 +728,7 @@ export class ChartEngine implements Engine {
       const h = Math.max(1, Math.round(Math.abs(yc - yo)));
       if (ctx.spacing >= 3) wicks[k].push(x, Math.round(ctx.y(b.high)), x, Math.round(ctx.y(b.low)));
       bodies[k].push(x - (bw >> 1), top, bw, ctx.spacing >= 3 ? h : Math.max(1, Math.round(ctx.y(b.low) - ctx.y(b.high))));
+      if (th.hollowUp && b.close >= b.open && bw >= 3 && h >= 3) hollow.push(x - (bw >> 1) + 1, top + 1, bw - 2, h - 2);
       if (b.coverage < 1) out.push({ t: "text", x, y: ctx.y(b.high) - 4, text: "◌", color: th.warn, size: th.fontSize, align: "center", baseline: "bottom" });
     }
     const cols = [th.up, th.down, th.up + alpha, th.down + alpha];
@@ -688,6 +736,7 @@ export class ChartEngine implements Engine {
       if (wicks[k].length) out.push({ t: "segments", stroke: cols[k], width: 1, data: wicks[k] });
       if (bodies[k].length) out.push({ t: "rects", fill: cols[k], data: bodies[k] });
     }
+    if (hollow.length) out.push({ t: "rects", fill: th.background, data: hollow });
   }
 
   renderOverlay(ctxIn?: OverlayContext): Prim[] {
@@ -728,8 +777,8 @@ export class ChartEngine implements Engine {
       const cy = Math.round(p.y) + 0.5;
       out.push({ t: "segments", stroke: th.crosshair, width: 1, dash: [4, 4], data: [cx, 0, cx, ph, 0, cy, w, cy] });
       const price = ctx.price(p.y);
-      out.push({ t: "text", x: w + 4, y: cy, text: formatPrice(price, ctx.decimals), color: "#fff", size: fs, align: "left", baseline: "middle", bg: "#30363d", pad: 4 });
-      if (bar) out.push({ t: "text", x: cx, y: ph + TIME_AXIS_H / 2, text: fullTime(bar.time, this.tf), color: "#fff", size: fs, align: "center", baseline: "middle", bg: "#30363d", pad: 4 });
+      out.push({ t: "text", x: w + 4, y: cy, text: formatPrice(price, ctx.decimals), color: th.onAccent, size: fs, align: "left", baseline: "middle", bg: th.labelBg, pad: 4 });
+      if (bar) out.push({ t: "text", x: cx, y: ph + TIME_AXIS_H / 2, text: fullTime(bar.time, this.tf), color: th.onAccent, size: fs, align: "center", baseline: "middle", bg: th.labelBg, pad: 4 });
       const info: CrosshairInfo = { x: p.x, y: p.y, price, bar, confirmed: bar?.confirmed, time: bar?.time };
       this.emit("crosshair", info);
     }
@@ -774,7 +823,7 @@ export class ChartEngine implements Engine {
     lines.forEach((l, i) => out.push({ t: "text", x: bx + 8, y: by + 6 + i * (fs + 6), text: l, color: i === 0 ? col : th.text, size: fs, weight: i === 0 ? 700 : 400, align: "left", baseline: "top" }));
     // % from anchor on the price axis at the pointer / target level.
     out.push({ t: "unclip" });
-    out.push({ t: "text", x: w + 4, y: Math.max(8, Math.min(ph - 8, yb)), text: sign(m.changePct), color: "#fff", size: fs, align: "left", baseline: "middle", bg: col, pad: 4 });
+    out.push({ t: "text", x: w + 4, y: Math.max(8, Math.min(ph - 8, yb)), text: sign(m.changePct), color: th.onAccent, size: fs, align: "left", baseline: "middle", bg: col, pad: 4 });
   }
 
   // ---------------------------------------------------------------- events

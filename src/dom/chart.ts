@@ -3,8 +3,8 @@
 // src/render); the engine only receives sizes, gestures and the current time, and hands back
 // a display list.
 
-import type { ChartEvents, EngineOptions, Listener } from "../core/api.js";
-import { ChartEngine, DEFAULT_THEME } from "../core/engine.js";
+import type { ChartEvents, EngineOptions, Listener, ThemeInput } from "../core/api.js";
+import { ChartEngine, resolveTheme } from "../core/engine.js";
 import type { Bar, FeedStats, Gap, Tick, UpdateResult } from "../core/types.js";
 import { createMeasureText, paint } from "../render/canvas.js";
 
@@ -54,6 +54,8 @@ export interface Chart {
   /** Feed counters plus the open gaps, in one object. */
   integrity(): Integrity;
   /** Measurement anchor (bar time, UTC seconds), or null to clear it. */
+  /** Switch theme at runtime: "paper", "ink" or partial overrides. */
+  setTheme(theme: ThemeInput): void;
   setAnchor(time: number | null): void;
   getAnchor(): number | null;
   /** Plain-data description of what the chart currently shows (see the engine). */
@@ -90,7 +92,7 @@ export function createChart(container: HTMLElement, options: ChartOptions): Char
   // after destroy() must not keep the bar series alive through it.
   let engine = new ChartEngine({ ...engineOpts, measureText: createMeasureText() });
   // Painted under the main layer and on the wrapper, so a resize never shows a transparent frame.
-  const background = options.theme?.background ?? DEFAULT_THEME.background;
+  let background = resolveTheme(options.theme).background;
 
   // ---- DOM ---------------------------------------------------------------------------------
   // Two stacked canvases: `main` (candles, axes; repainted on data/view changes) and `overlay`
@@ -506,6 +508,12 @@ export function createChart(container: HTMLElement, options: ChartOptions): Char
     stats: () => (destroyed ? { ...finalStats! } : engine.stats()),
     gaps: () => (destroyed ? [] : engine.gaps()),
     integrity: () => (destroyed ? { ...finalStats!, gaps: [] } : { ...engine.stats(), gaps: engine.gaps() }),
+    setTheme: (theme) =>
+      act(() => {
+        engine.setTheme(theme);
+        background = engine.getTheme().background;
+        wrapper.style.background = background;
+      }, undefined),
     setAnchor: (time) => act(() => engine.setAnchor(time), undefined),
     getAnchor: () => (destroyed ? null : engine.getAnchor()),
     describe: () => (destroyed ? finalDescription! : engine.describe()),

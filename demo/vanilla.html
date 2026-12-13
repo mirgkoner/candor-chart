@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>TDChart · vanilla JS</title>
+<style>html, body { margin: 0; height: 100%; background: #0e1117; } #chart { height: 100%; }</style>
+</head>
+<body>
+<div id="chart"></div>
+<script src="/dist/lib/chart.iife.js"></script>
+<script>
+  // No build step, no modules: the IIFE bundle exposes window.TDChart.
+  const symbol = new URLSearchParams(location.search).get("symbol") || "BTC/USD";
+  const chart = TDChart.createChart(document.getElementById("chart"), { interval: 60 });
+  fetch("/api/history?outputsize=1000&symbol=" + encodeURIComponent(symbol))
+    .then((r) => r.json())
+    .then(({ bars }) => {
+      chart.setHistory(bars);
+      const ws = new WebSocket(location.origin.replace(/^http/, "ws") + "/ws");
+      ws.onopen = () => ws.send(JSON.stringify({ op: "sub", symbol }));
+      ws.onmessage = (e) => {
+        const m = JSON.parse(e.data);
+        if (m.type === "tick") chart.pushTick({ time: m.time, price: m.price, seq: m.seq });
+      };
+    });
+</script>
+</body>
+</html>

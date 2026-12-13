@@ -2,13 +2,13 @@
 
 Reto: **gráficos de mercado en vivo** que se sientan fluidos para las personas y que los **agentes de IA puedan leer por API**. Se compara con TradingView. Individual, stack libre, IA permitida.
 
-| Hora (Dubái, UTC+4) | Hora España | Qué pasa |
+| Hora (GMT+4) | Hora España | Qué pasa |
 |---|---|---|
-| 12:12 | 09:12 | Dan el enunciado y el feed en vivo |
-| 19:12 | 16:12 | **Code freeze: tiene que estar en producción** |
-| 19:45 | 16:45 | Demo en vivo sin diapositivas |
+| 12:12 | 09:12 | Dan el enunciado en el chat del evento |
+| 19:12 | 16:12 | **Entrega: código en un repo público de GitHub** |
+| 19:12–20:12 | 16:12–17:12 | Vídeo de demo de 2 minutos explicando el código, por el formulario que compartan |
 
-> La web no dice la zona horaria. Comprobar en el email o en el canal del evento.
+Ganadores en una semana como máximo. Piden **acceso completo para probar la solución**: URL desplegada que siga viva esa semana y README con instrucciones para levantarlo en local.
 
 ## Arrancar
 

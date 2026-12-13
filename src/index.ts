@@ -4,5 +4,5 @@ export { createChart } from "./dom/chart.js";
 export type { Chart, ChartOptions, ChartDebug, ResourceReport, Integrity, Description } from "./dom/chart.js";
 export { ChartEngine } from "./core/engine.js";
 export type { Bar, Tick, UpdateResult, Gap, FeedStats, RejectReason } from "./core/types.js";
-export type { Theme, ChartEvents, CrosshairInfo, EngineOptions } from "./core/api.js";
+export type { Theme, ThemeName, ThemeInput, ChartEvents, CrosshairInfo, EngineOptions } from "./core/api.js";
 export { paint, createMeasureText } from "./render/canvas.js";
