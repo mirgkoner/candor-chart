@@ -1,7 +1,7 @@
 # Tape
 
 A real-time candlestick chart written from scratch for the Twelve Data hackathon (13 Dec 2026).
-TypeScript, Canvas 2D, no runtime dependencies, no framework. 15.2 KB minified and gzipped (15,580 bytes).
+TypeScript, Canvas 2D, no runtime dependencies, no framework. 15.4 KB minified and gzipped (15,776 bytes).
 
 **Live demo:** https://tape-chart-15912.azurewebsites.net
 
@@ -91,6 +91,11 @@ chart.addOverlay({
   },
 });
 ```
+
+One indicator ships with the library, written as exactly such an overlay
+([src/overlays/ema.ts](src/overlays/ema.ts)): `chart.addOverlay(ema(20, { color: "#e08a00" }))`.
+The demo draws EMA 20 and EMA 50 and lets you switch each off. The average is warmed up over the
+five periods before the visible range, so its cost per frame depends on what is on screen.
 
 ## What happens to a messy feed
 
@@ -221,12 +226,12 @@ series markers ([#127](https://github.com/tradingview/lightweight-charts/issues/
 price lines ([#1086](https://github.com/tradingview/lightweight-charts/issues/1086)) and drawing
 tools ([#238](https://github.com/tradingview/lightweight-charts/issues/238)). That demand is real,
 and existing tools already meet it. A day was better spent on the failures every integrator patches
-by hand. Indicators are left to the overlay hook; a daily timeframe is left out because every
+by hand. Indicators beyond the EMA are left to the overlay hook; a daily timeframe is left out because every
 timeframe is aggregated from 1-minute bars in the browser.
 
 **Size**, minified and gzipped, from the bundlephobia API on the same date: uPlot 1.6.32 is 21.9 KB,
 Lightweight Charts 5.4.0 is 62.4 KB, Highcharts 13.1.1 core is 101.9 KB, amCharts 5.25.1 core is
-132.0 KB, ECharts 6.1.0 is 368.0 KB. Tape is 15.2 KB, and does far less than any of them.
+132.0 KB, ECharts 6.1.0 is 368.0 KB. Tape is 15.4 KB, and does far less than any of them.
 
 ## Architecture
 
@@ -279,7 +284,7 @@ authentication because it is a demo.
 npm install
 npm run build
 npm start          # http://localhost:3000, simulated feed unless TWELVEDATA_API_KEY is set in .env
-npm test           # 96 tests: update rules, aggregation, scales, engine, golden display list, purity, relay
+npm test           # 99 tests: update rules, aggregation, scales, engine, golden display list, purity, relay
 ```
 
 `npm run dev` rebuilds on change. The simulated feed is labelled as such in the page.

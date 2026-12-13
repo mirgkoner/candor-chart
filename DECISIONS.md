@@ -156,3 +156,8 @@ The server is not the deliverable, but its choices shape what the chart sees.
 - **`/api/health` stays `ok: true` while degraded**, with `degraded` and the reason next to it: the process is healthy, the upstream is not, and a platform probe that restarted the relay would not fix a rejected key.
 - **If the key stops working, the relay switches to a simulated feed and says so**: the page shows "simulated data" next to the price. Silently showing fake prices would be the opposite of everything in section 5.
 
+## Last hour
+
+- **EMA as an overlay, not in the engine.** `ema(period, { color })` is 45 lines in `src/overlays/`, uses only the public overlay context, and is seeded five periods before the visible range (the seed then weighs under 0.01 %). It shows the extension point carries a real indicator; the engine and the golden display list did not change.
+- **Timeframes stop at 4h (1m, 5m, 15m, 30m, 1h, 2h, 4h).** One-second and weekly candles were considered and left out: every timeframe is aggregated from 1-minute bars, Twelve Data history starts at 1 minute, and a weekly view would need 10,080 base bars per candle. Doing them properly means a second base interval in the relay, which is not a last-hour change.
+- **The demo page brings its own colours** (white page, navy band, filled candles) by passing a theme object. The library defaults stay `paper` and `ink` with hollow rising candles, for the greyscale reason given above.
