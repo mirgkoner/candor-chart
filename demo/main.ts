@@ -3,6 +3,7 @@
 import { createChart, ema, type Bar, type Gap, type Theme, type ThemeName, type UpdateResult } from "../src/index.js";
 import { FeedClient, type ChaosSettings, type FeedTick } from "./feed-client.js";
 import { installInspector, installReplay } from "./insights.js";
+import { installTiles } from "./tiles.js";
 
 const BASE = 60;
 const TIMEFRAMES: [string, number][] = [["1m", 60], ["5m", 300], ["15m", 900], ["30m", 1800], ["1h", 3600], ["2h", 7200], ["4h", 14400]];
@@ -592,6 +593,7 @@ async function start() {
   renderTheme();
   if (!document.body.classList.contains("embed")) {
     installInspector(chart, fmtPrice);
+    installTiles(chart, fmtPrice);
     installReplay(() => CHART_THEMES[theme]);
   }
   if (q) ($("break") as HTMLDetailsElement).open = true;

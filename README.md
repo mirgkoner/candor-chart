@@ -7,6 +7,8 @@ TypeScript, Canvas 2D, no runtime dependencies, no framework. The minified scrip
 The largest observed drop is 3.64%. Restore the missing close and it becomes 10%.
 This is a labelled, repeatable simulation running in a second chart. The main feed keeps flowing.
 To explore your own window, drag the chart and choose **Show on chart** under **Maximum drawdown**.
+The tiles above the chart (change, high, low, range, share of confirmed bars) are filled from
+`chart.describe()`, the same structured output a screen reader or an agent reads.
 
 **Live demo:** https://tape-chart-15912.azurewebsites.net
 
