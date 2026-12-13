@@ -1,14 +1,14 @@
 # Tape
 
 A real-time candlestick chart written from scratch for the Twelve Data hackathon (13 Dec 2026).
-TypeScript, Canvas 2D, no runtime dependencies, no framework. 14.7 KB minified and gzipped.
+TypeScript, Canvas 2D, no runtime dependencies, no framework. 15.2 KB minified and gzipped (15,557 bytes).
 
 **Live demo:** https://tape-chart-15912.azurewebsites.net
 
 | Page | What it shows |
 |---|---|
 | [`/`](https://tape-chart-15912.azurewebsites.net/) | Live crypto from the Twelve Data WebSocket. Open "Break the feed" to duplicate, reorder and drop ticks or cut the socket, for your tab only. |
-| [`/harness.html?run=1`](https://tape-chart-15912.azurewebsites.net/harness.html?run=1) | Test harness: 50 create/destroy cycles with a resource audit, a scripted feed with duplicates, late ticks and gaps, and a throughput run. |
+| [`/harness.html?run=1`](https://tape-chart-15912.azurewebsites.net/harness.html?run=1) | Test harness, public API only: 50 create/destroy cycles with a resource audit, a scripted feed with duplicates, late ticks and gaps, a throughput run, synthetic mouse, keyboard and touch gestures, and data hygiene checks. The page title ends as `PASS n/n` or `FAIL n/m`. |
 | [`/vanilla.html`](https://tape-chart-15912.azurewebsites.net/vanilla.html) | One `<script>` tag and about 15 lines. |
 | [`/embed.html`](https://tape-chart-15912.azurewebsites.net/embed.html) | The chart inside resizable iframes, as a WebView would host it. |
 
@@ -226,7 +226,7 @@ timeframe is aggregated from 1-minute bars in the browser.
 
 **Size**, minified and gzipped, from the bundlephobia API on the same date: uPlot 1.6.32 is 21.9 KB,
 Lightweight Charts 5.4.0 is 62.4 KB, Highcharts 13.1.1 core is 101.9 KB, amCharts 5.25.1 core is
-132.0 KB, ECharts 6.1.0 is 368.0 KB. Tape is 14.7 KB, and does far less than any of them.
+132.0 KB, ECharts 6.1.0 is 368.0 KB. Tape is 15.2 KB, and does far less than any of them.
 
 ## Architecture
 
@@ -249,7 +249,7 @@ eight primitives. `test/golden/scene.json` pins that list for a fixed state.
 
 | Piece | Web | Flutter |
 |---|---|---|
-| Core (`src/core`, about 1,700 lines) | TypeScript | Translate to Dart line by line: plain classes, arrays and arithmetic, nothing else |
+| Core (`src/core`, about 2,000 lines with comments) | TypeScript | Translate to Dart line by line: plain classes, arrays and arithmetic, nothing else |
 | Painter (`src/render/canvas.ts`) | Canvas 2D | `CustomPainter.paint` walking the same display list: `drawRect`, `drawPoints`, `drawPath`, `TextPainter` |
 | Text measurement | `ctx.measureText` with a cache | `TextPainter.layout` |
 | Input | Pointer Events, wheel, keys | `GestureDetector` / `Listener` calling the same engine methods (`pointerDown`, `pinch`, `tap`, `wheel`) |
@@ -279,7 +279,7 @@ authentication because it is a demo.
 npm install
 npm run build
 npm start          # http://localhost:3000, simulated feed unless TWELVEDATA_API_KEY is set in .env
-npm test           # 68 tests: update rules, aggregation, scales, engine, golden display list, purity
+npm test           # 96 tests: update rules, aggregation, scales, engine, golden display list, purity, relay
 ```
 
 `npm run dev` rebuilds on change. The simulated feed is labelled as such in the page.
