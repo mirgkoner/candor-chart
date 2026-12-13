@@ -788,6 +788,8 @@ export class ChartEngine implements Engine {
 
   destroy() {
     this.destroyed = true;
+    // Drop the data too, so a host that keeps a reference to the engine doesn't keep the bars alive.
+    this.base.setHistory([]);
     this.listeners.clear();
     this.overlays = [];
     this.views.clear();
