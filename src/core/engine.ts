@@ -64,6 +64,8 @@ export function resolveTheme(t?: ThemeInput): Theme {
 
 const TIME_AXIS_H = 26;
 const VOLUME_FRACTION = 0.16;
+/** Ask for older history when fewer than this many bars remain to the left of the plot. */
+const NEED_HISTORY_BARS = 20;
 const LEGEND_H = 22;
 const MIN_AXIS_W = 56;
 
@@ -309,18 +311,20 @@ export class ChartEngine implements Engine {
 
   private setView(v: ts.TimeView) {
     this.view = ts.clampView(v, this.plotW(), this.bars().length);
-    this.maybeNeedHistory();
     this.invalidate();
   }
 
+  /**
+   * Ask the host for older bars when the oldest loaded bar is on screen or close to it, whatever
+   * put it there (drag, zoom, a coarser timeframe, a bigger container, a short first page).
+   * Once per oldest bar: the next request needs mergeHistory() to have moved that bar back.
+   */
   private maybeNeedHistory() {
-    const first = this.bars()[0];
-    if (!first) return;
-    const leftIdx = ts.xToIndex(0, this.view, this.plotW());
-    if (leftIdx < 20 && first.time < this.requestedHistoryBefore) {
-      this.requestedHistoryBefore = first.time;
-      this.emit("needHistory", { before: first.time });
-    }
+    const oldest = this.base.at(0);
+    if (!oldest || !this.width || oldest.time >= this.requestedHistoryBefore) return;
+    if (ts.xToIndex(0, this.view, this.plotW()) >= NEED_HISTORY_BARS) return;
+    this.requestedHistoryBefore = oldest.time;
+    this.emit("needHistory", { before: oldest.time });
   }
 
   // ---------------------------------------------------------------- gestures
@@ -480,7 +484,8 @@ export class ChartEngine implements Engine {
     const first = bars[from];
     const last = bars[to];
     const newest = bars[bars.length - 1];
-    const gapsVisible = first && last ? this.base.gaps().filter((g) => g.to >= first.time && g.from <= last.time + this.tf) : [];
+    // Only the base bars under the visible window are scanned, however long the series is.
+    const gapsVisible = first && last ? this.base.gaps(this.base.lowerBound(first.time), this.base.lowerBound(last.time + this.tf)) : [];
     const anchor = this.anchor === null ? null : this.measureFrom(bars.length - 1);
     const stale = this.isStale();
     // One plain sentence per fact, for screen readers and language models.
@@ -490,7 +495,7 @@ export class ChartEngine implements Engine {
       const pct = ((last.close - first.open) / first.open) * 100;
       const missing = gapsVisible.reduce((n, g) => n + g.bars, 0);
       text.push(`${intervalLabel(this.tf)} candles, ${to - from + 1} visible, from ${fullTime(first.time, this.tf)} to ${fullTime(last.time, this.tf)} UTC.`);
-      text.push(`Visible range ${formatPrice(lo, d)} to ${formatPrice(hi, d)}, ${pct >= 0 ? "up" : "down"} ${Math.abs(pct).toFixed(2)}% across the window.`);
+      text.push(`Visible range ${formatPrice(lo, d)} to ${formatPrice(hi, d)}, ${pct >= 0 ? "up" : "down"} ${Math.abs(pct).toFixed(2)}% across them.`);
       text.push(`Last price ${formatPrice(newest.close, d)}${newest.confirmed ? "" : ", bar still forming"}.`);
       if (missing) text.push(`${missing} bar${missing > 1 ? "s" : ""} missing in ${gapsVisible.length} gap${gapsVisible.length > 1 ? "s" : ""}.`);
       if (provisional > 1) text.push(`${provisional} visible bars are built from the live stream and not yet confirmed by history.`);
@@ -545,9 +550,11 @@ export class ChartEngine implements Engine {
     return { main: this.dirtyMain, overlay: this.dirtyOverlay };
   }
 
+  /** Every state change ends here: mark both layers dirty and check the left edge. */
   private invalidate() {
     this.dirtyMain = true;
     this.dirtyOverlay = true;
+    this.maybeNeedHistory();
   }
 
   private plotW() {
@@ -561,7 +568,12 @@ export class ChartEngine implements Engine {
     return LEGEND_H;
   }
   private priceH() {
-    return Math.max(1, this.plotH() * (1 - VOLUME_FRACTION) - LEGEND_H);
+    return Math.max(1, this.plotH() * (1 - this.volumeFraction()) - LEGEND_H);
+  }
+
+  /** Feeds without volume (crypto over this WebSocket) give that space back to the price pane. */
+  private volumeFraction() {
+    return this.base.hasVolume ? VOLUME_FRACTION : 0;
   }
 
   private decimals(sample: number) {
@@ -603,7 +615,6 @@ export class ChartEngine implements Engine {
       measure: this.measure,
       decimals: this.decimals(bars[to]?.close ?? range.max),
       pointer: this.pointer,
-      gaps: this.base.gaps(),
     };
   }
 
@@ -670,6 +681,7 @@ export class ChartEngine implements Engine {
     // Axes.
     main.push({ t: "segments", stroke: th.grid, width: 1, data: [w, 0, w, ph, 0, ph, w, ph] });
     main.push(...priceLabels, ...timeLabels);
+    main.push({ t: "text", x: w + 6, y: ph + TIME_AXIS_H / 2, text: "UTC", color: th.textMuted, size: fs - 1, align: "left", baseline: "middle" });
 
     // Last price marker on the axis. Grey when the feed is stale: the number may be old.
     const last = bars[bars.length - 1];
@@ -721,7 +733,7 @@ export class ChartEngine implements Engine {
     const { bars, from, to } = ctx;
     let max = 0;
     for (let i = from; i <= to; i++) max = Math.max(max, bars[i].volume);
-    if (max <= 0) return;
+    if (max <= 0 || !this.base.hasVolume) return;
     const top = ctx.plotHeight * (1 - VOLUME_FRACTION);
     const hgt = ctx.plotHeight - top - 2;
     const bw = Math.max(1, Math.floor(ctx.spacing * 0.7));

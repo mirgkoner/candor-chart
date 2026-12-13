@@ -4,15 +4,35 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Tape · vanilla JS</title>
-<style>html, body { margin: 0; height: 100%; background: #0e1117; } #chart { height: 100%; }</style>
+<style>
+  :root { --bg: #f6f3ea; --ink: #1c1b18; --muted: #6b6558; --rule: #d9d2bf; --accent: #1d3fbf; color-scheme: light; }
+  :root[data-theme="ink"] { --bg: #14130f; --ink: #ebe6d8; --muted: #a39d8d; --rule: #37342c; --accent: #9db2ff; color-scheme: dark; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); }
+  body { display: flex; flex-direction: column; }
+  p { margin: 0; padding: 0 14px; border-bottom: 1px solid var(--rule); color: var(--muted);
+    font: 14px/1.4 "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+    display: flex; flex-wrap: wrap; align-items: center; gap: 0 14px; }
+  p b { color: var(--ink); font-weight: 600; }
+  p code { font: 12px ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace; }
+  p span { padding: 8px 0; margin-right: auto; }
+  a { color: var(--accent); text-underline-offset: 2px; display: inline-block; padding: 10px 0; }
+  a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  #chart { flex: 1; min-height: 0; }
+</style>
 </head>
 <body>
+<p><span><b>Tape</b>, vanilla JS. One <code>&lt;script&gt;</code> tag, no build step, about 15 lines.</span>
+  <a href="?theme=paper">paper</a><a href="?theme=ink">ink</a><a href="/" id="back">Live demo</a></p>
 <div id="chart"></div>
 <script src="/dist/lib/tape.iife.js"></script>
 <script>
   // No build step, no modules: the IIFE bundle exposes window.Tape.
-  const symbol = new URLSearchParams(location.search).get("symbol") || "BTC/USD";
-  const chart = Tape.createChart(document.getElementById("chart"), { interval: 60 });
+  const query = new URLSearchParams(location.search);
+  const symbol = query.get("symbol") || "BTC/USD";
+  const dark = query.has("theme") ? query.get("theme") === "ink" : matchMedia("(prefers-color-scheme: dark)").matches;
+  const theme = dark ? "ink" : "paper";
+  document.documentElement.dataset.theme = theme;
+  const chart = Tape.createChart(document.getElementById("chart"), { interval: 60, theme });
   fetch("/api/history?outputsize=1000&symbol=" + encodeURIComponent(symbol))
     .then((r) => r.json())
     .then(({ bars }) => {
@@ -24,6 +44,11 @@
         if (m.type === "tick") chart.pushTick({ time: m.time, price: m.price, seq: m.seq });
       };
     });
+
+  // Page chrome only: keep the symbol and an explicit theme in the links, hide the caption inside an iframe.
+  for (const a of document.querySelectorAll("a[href^='?theme=']")) a.href += "&symbol=" + symbol;
+  if (query.get("theme")) document.getElementById("back").href = "/?theme=" + theme;
+  if (window.top !== window) document.querySelector("p").hidden = true;
 </script>
 </body>
 </html>

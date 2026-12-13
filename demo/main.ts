@@ -1,6 +1,6 @@
 // Demo page: wires the chart library to the live feed. All network code lives in feed-client.ts;
 // this file only decides what to do with ticks and connection events (buffer, backfill, page left).
-import { createChart, type Bar, type Gap, type UpdateResult } from "../src/index.js";
+import { createChart, type Bar, type Gap, type ThemeName, type UpdateResult } from "../src/index.js";
 import { FeedClient, type ChaosSettings, type FeedTick } from "./feed-client.js";
 
 const BASE = 60;
@@ -13,7 +13,9 @@ if (params.get("embed") === "1") document.body.classList.add("embed");
 
 // ---------------------------------------------------------------- chart
 
-const chart = createChart($("chart"), { interval: BASE, timeframes: TIMEFRAMES.map(([, s]) => s) });
+// The inline script in index.html already resolved ?theme= or the system preference.
+let theme: ThemeName = document.documentElement.dataset.theme === "ink" ? "ink" : "paper";
+const chart = createChart($("chart"), { interval: BASE, timeframes: TIMEFRAMES.map(([, s]) => s), theme });
 
 // ---------------------------------------------------------------- state
 
@@ -33,7 +35,7 @@ let dayOpen: number | null = null;
 const tickTimes: number[] = [];
 let lastTickAt = 0;
 let tickDelayMs: number | null = null;
-let feedSource = "—";
+let feedSource = "";
 
 // ---------------------------------------------------------------- history over REST
 
@@ -56,7 +58,7 @@ async function loadSymbol(next: string) {
   lastPrice = dayOpen = null;
   renderQuote();
   $("overlay").hidden = false;
-  $("overlay").textContent = "Loading history…";
+  $("overlay").textContent = "Loading history";
   feed.subscribe(symbol); // subscribe first: ticks that arrive meanwhile are buffered
   syncUrl();
   for (let attempt = 0; ; attempt++) {
@@ -195,8 +197,7 @@ const chaosTotal = { dropped: 0, duplicated: 0, reordered: 0 };
 let chaosConn = { dropped: 0, duplicated: 0, reordered: 0 };
 feed.on("pong", ({ server }) => {
   chaosConn = { dropped: Number(server.dropped) || 0, duplicated: Number(server.duplicated) || 0, reordered: Number(server.reordered) || 0 };
-  const t = (k: keyof typeof chaosTotal) => chaosTotal[k] + chaosConn[k];
-  $("c-server").textContent = `${t("dropped")} / ${t("duplicated")} / ${t("reordered")}`;
+  for (const k of Object.keys(chaosTotal) as (keyof typeof chaosTotal)[]) set(`c-${k}`, num(chaosTotal[k] + chaosConn[k]));
 });
 feed.on("error", ({ message }) => log(`server: ${message}`, "warn"));
 
@@ -216,6 +217,7 @@ const tfBox = $("tfs");
 for (const [label, sec] of TIMEFRAMES) {
   const b = document.createElement("button");
   b.textContent = label;
+  b.className = "t";
   b.dataset.tf = String(sec);
   b.addEventListener("click", () => chart.setTimeframe(sec));
   tfBox.append(b);
@@ -226,24 +228,45 @@ function renderTimeframes(sec = chart.getTimeframe()) {
 
 $("fit").addEventListener("click", () => chart.fitContent());
 $("live").addEventListener("click", () => chart.scrollToLive());
-$("panel-toggle").addEventListener("click", () => {
-  const open = document.body.classList.toggle("panel-open");
-  $("panel-toggle").setAttribute("aria-expanded", String(open));
-});
+
+// paper / ink: CSS variables for the page, setTheme for the chart, and the choice goes in the URL.
+const themeButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-theme-set]")];
+function renderTheme() {
+  document.documentElement.dataset.theme = theme;
+  for (const b of themeButtons) b.setAttribute("aria-pressed", String(b.dataset.themeSet === theme));
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "ink" ? "#14130f" : "#f6f3ea");
+  // Carry an explicit choice to the other demo pages.
+  const explicit = new URLSearchParams(location.search).get("theme");
+  for (const a of document.querySelectorAll<HTMLAnchorElement>(".links a[href$='.html']")) {
+    a.href = a.pathname + (explicit ? `?theme=${explicit}` : "");
+  }
+}
+for (const b of themeButtons) {
+  b.addEventListener("click", () => {
+    theme = b.dataset.themeSet === "ink" ? "ink" : "paper";
+    chart.setTheme(theme);
+    const p = new URLSearchParams(location.search);
+    p.set("theme", theme);
+    history.replaceState(null, "", `?${p}`);
+    syncUrl();
+    renderTheme();
+  });
+}
 
 const chaos: Required<Omit<ChaosSettings, "blackout">> = { dup: 0, reorder: 0, drop: 0, disconnectEvery: 0 };
-const chaosButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-chaos]")];
+const chaosBoxes = [...document.querySelectorAll<HTMLInputElement>("input[data-chaos]")];
 function applyChaos() {
   feed.setChaos(chaos);
-  for (const b of chaosButtons) b.setAttribute("aria-pressed", String(chaos[b.dataset.chaos as keyof typeof chaos] > 0));
+  for (const b of chaosBoxes) b.checked = chaos[b.dataset.chaos as keyof typeof chaos] > 0;
   const all = (Object.keys(CHAOS_ON) as (keyof typeof chaos)[]).every((k) => chaos[k] > 0);
   $("chaos-all").setAttribute("aria-pressed", String(all));
+  $("chaos-all").textContent = all ? "All four off" : "All four on";
   syncUrl();
 }
-for (const b of chaosButtons) {
-  b.addEventListener("click", () => {
+for (const b of chaosBoxes) {
+  b.addEventListener("change", () => {
     const k = b.dataset.chaos as keyof typeof chaos;
-    chaos[k] = chaos[k] ? 0 : CHAOS_ON[k];
+    chaos[k] = b.checked ? CHAOS_ON[k] : 0;
     log(`chaos ${k} ${chaos[k] ? "on" : "off"}`);
     applyChaos();
   });
@@ -269,50 +292,86 @@ const fmtTime = (t: number) => new Date(t * 1000).toISOString().slice(11, 16) + 
 
 function renderQuote(prev?: number | null) {
   const el = $("price");
-  el.textContent = lastPrice == null ? "—" : fmtPrice(lastPrice);
-  if (prev != null && lastPrice != null && prev !== lastPrice) el.className = lastPrice > prev ? "up" : "down";
+  el.textContent = lastPrice == null ? "\u2013" : fmtPrice(lastPrice);
+  void prev;
   const ch = $("change");
   if (lastPrice != null && dayOpen) {
     const pct = ((lastPrice - dayOpen) / dayOpen) * 100;
-    ch.textContent = `${pct >= 0 ? "+" : ""}${pct.toFixed(2)}% 24h`;
-    ch.style.color = pct >= 0 ? "var(--up)" : "var(--down)";
+    ch.textContent = `${pct >= 0 ? "+" : "\u2212"}${Math.abs(pct).toFixed(2)}% 24h`;
+    ch.className = pct >= 0 ? "up" : "down";
   } else ch.textContent = "";
 }
 
-function renderConn() {
-  const st = feed.state;
-  $("dot").className = `dot ${st}`;
-  const label = st === "open" ? "live" : st === "waiting" ? `retry #${feed.attempt}` : st;
-  $("conn-label").textContent = label;
-  $("h-conn").textContent = st === "open" ? "open" : label;
-}
-
+const num = (v: number) => v.toLocaleString("en-US");
 const set = (id: string, v: string | number, bad = false) => {
   const el = $(id);
-  el.textContent = String(v);
+  const text = String(v);
+  if (el.textContent !== text) el.textContent = text;
   el.classList.toggle("bad", bad);
 };
 
+function connLabel() {
+  const st = feed.state;
+  return st === "waiting" ? `retry #${feed.attempt}` : st;
+}
+
+/** The footnote under the chart: one line, rebuilt only when its text changes. */
+let footText = "";
+function renderFoot(parts: [text: string, bad?: boolean][]) {
+  const text = parts.map(([t]) => t).join(" \u00b7 ");
+  const key = text + parts.map(([, bad]) => (bad ? 1 : 0)).join("");
+  if (key === footText) return;
+  footText = key;
+  const el = $("integrity");
+  el.replaceChildren();
+  parts.forEach(([t, bad], i) => {
+    if (i) el.append(" \u00b7 ");
+    const span = document.createElement(bad ? "span" : i < 2 ? "b" : "span");
+    if (bad) span.className = "bad";
+    span.textContent = t;
+    el.append(span);
+  });
+}
+
+function renderConn() {
+  renderHealth();
+}
+
 function renderHealth() {
-  renderConn();
   const now = Date.now();
   while (tickTimes.length && tickTimes[0] < now - 60_000) tickTimes.shift();
-  set("h-source", feedSource);
-  set("h-rtt", feed.rttMs == null ? "—" : `${Math.round(feed.rttMs)} ms`);
-  set("h-delay", tickDelayMs == null ? "—" : `${Math.max(0, Math.round(tickDelayMs))} ms`);
-  set("h-rate", tickTimes.length);
+  const st = feed.state;
   const age = lastTickAt ? (now - lastTickAt) / 1000 : null;
-  set("h-age", age == null ? "—" : `${age.toFixed(1)} s ago`, age != null && age > 10);
-  set("h-reconnects", feed.reconnects);
-  set("h-backfill", backfilledBars);
+  const quiet = age != null && age > 10;
   const s = chart.stats();
-  set("s-applied", s.applied);
-  set("s-duplicates", s.duplicates, s.duplicates > 0);
-  set("s-late", s.late, s.late > 0);
-  set("s-revised", s.revised);
-  set("s-invalid", s.invalid, s.invalid > 0);
-  set("s-gaps", `${s.gapsDetected} / ${s.gapsFilled}`);
   const open = chart.gaps().length;
+  document.body.classList.toggle("stale", st !== "open" || quiet);
+
+  const parts: [string, boolean?][] = [
+    [`feed ${feedSource || "connecting"}`],
+    [connLabel(), st !== "open"],
+    [`rtt ${feed.rttMs == null ? "pending" : `${Math.round(feed.rttMs)} ms`}`],
+    [`applied ${num(s.applied)}`],
+    [`duplicates dropped ${num(s.duplicates)}`],
+    [`late ${num(s.late)}`],
+    [`revised ${num(s.revised)}`],
+    [`gaps ${num(s.gapsDetected)} detected, ${num(s.gapsFilled)} filled`, open > 0],
+  ];
+  if (s.invalid) parts.push([`invalid ${num(s.invalid)}`, true]);
+  if (quiet) parts.push([`no tick for ${Math.round(age!)} s`, true]);
+  renderFoot(parts);
+
+  set("h-delay", tickDelayMs == null ? "n/a" : `${num(Math.max(0, Math.round(tickDelayMs)))} ms`);
+  set("h-rate", tickTimes.length);
+  set("h-age", age == null ? "n/a" : `${age.toFixed(1)} s ago`, quiet);
+  set("h-reconnects", feed.reconnects);
+  set("h-backfill", num(backfilledBars));
+  set("s-applied", num(s.applied));
+  set("s-duplicates", num(s.duplicates));
+  set("s-late", num(s.late));
+  set("s-revised", num(s.revised));
+  set("s-invalid", num(s.invalid), s.invalid > 0);
+  set("s-gaps", `${s.gapsDetected} / ${s.gapsFilled}`);
   set("s-open", open, open > 0);
 }
 
@@ -352,6 +411,15 @@ async function start() {
   const tf = Number(params.get("tf"));
   if (TIMEFRAMES.some(([, s]) => s === tf)) chart.setTimeframe(tf);
   renderTimeframes();
+  renderTheme();
+  // On a wide screen the notes column has room: show both sections from the start.
+  const wide = matchMedia("(min-width: 1101px)");
+  const openNotes = () => {
+    if (wide.matches && !document.body.classList.contains("embed")) for (const d of document.querySelectorAll("details")) d.open = true;
+  };
+  openNotes();
+  wide.addEventListener("change", openNotes);
+  if (q) ($("break") as HTMLDetailsElement).open = true;
   feed.connect();
   if (q) applyChaos();
   setInterval(renderHealth, 500);

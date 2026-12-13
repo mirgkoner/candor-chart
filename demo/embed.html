@@ -4,34 +4,74 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Tape · embedded views</title>
+<script>
+  (function () {
+    var t = new URLSearchParams(location.search).get("theme");
+    if (t !== "ink" && t !== "paper") t = matchMedia("(prefers-color-scheme: dark)").matches ? "ink" : "paper";
+    document.documentElement.dataset.theme = t;
+  })();
+</script>
 <style>
-  body { margin: 0; background: #0b0d12; color: #c9d1d9; font: 13px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-  main { padding: 16px; display: grid; gap: 16px; }
-  h1 { font-size: 18px; margin: 0; } p { margin: 4px 0; color: #6e7681; } a { color: #58a6ff; }
-  .bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-  button { font: inherit; color: inherit; background: #1c2a3f; border: 1px solid #58a6ff; border-radius: 6px; min-height: 40px; padding: 0 14px; cursor: pointer; }
-  .frame { border: 1px dashed #2f3a4a; border-radius: 6px; overflow: hidden; resize: both; max-width: 100%;
+  :root {
+    --bg: #f6f3ea; --ink: #1c1b18; --muted: #6b6558; --rule: #d9d2bf; --accent: #1d3fbf;
+    --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+    --mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
+    color-scheme: light;
+  }
+  :root[data-theme="ink"] { --bg: #14130f; --ink: #ebe6d8; --muted: #a39d8d; --rule: #37342c; --accent: #9db2ff; color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 var(--serif); }
+  main { max-width: 1140px; margin: 0 auto; padding: 28px 20px 60px; }
+  a { color: var(--accent); text-underline-offset: 2px; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .top { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 4px 16px;
+    font-size: 14px; border-bottom: 1px solid var(--ink); padding-bottom: 6px; }
+  .top span { text-transform: uppercase; letter-spacing: .09em; font-size: 12px; color: var(--muted); }
+  .top nav a { display: inline-block; padding: 10px 0; margin-left: 14px; }
+  .top nav a:first-child { margin-left: 0; }
+  h1 { font: 600 30px/1.15 var(--serif); margin: 22px 0 8px; }
+  h2 { font: 600 12px/1.4 var(--serif); text-transform: uppercase; letter-spacing: .09em; color: var(--muted); margin: 26px 0 8px; }
+  p { margin: 0 0 12px; max-width: 68ch; color: var(--muted); }
+  .bar { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+  button { font: 13px/1 var(--mono); color: var(--ink); background: transparent; border: 1px solid var(--ink); border-radius: 0;
+    min-height: 40px; padding: 0 16px; cursor: pointer; }
+  button:hover { border-color: var(--accent); color: var(--accent); }
+  .frame { border: 1px solid var(--rule); overflow: hidden; resize: both; max-width: 100%;
     transition: width .8s ease, height .8s ease; }
   .frame iframe { width: 100%; height: 100%; border: 0; display: block; }
-  #size { font-family: ui-monospace, Consolas, monospace; color: #8b949e; }
+  #size { font: 13px var(--mono); font-variant-numeric: tabular-nums; color: var(--muted); }
   #b { width: 100%; height: 320px; }
 </style>
 </head>
 <body>
 <main>
-  <div>
-    <h1>Embedded views</h1>
-    <p>The full demo inside an iframe whose size keeps changing (drag the corner to resize it yourself), and the
-      15-line vanilla JS page in a second iframe. Each frame is its own document with its own chart instance. <a href="/">Back to the demo</a></p>
+  <div class="top">
+    <span>Tape · charting library</span>
+    <nav aria-label="Pages"><a href="/" data-keep>Live demo</a><a href="/harness.html" data-keep>Test harness</a><a href="/vanilla.html" data-keep>Vanilla JS</a><a href="?theme=paper">paper</a> / <a href="?theme=ink" style="margin-left:0">ink</a></nav>
   </div>
+  <h1>Embedded views</h1>
+  <p>Two iframes, each its own document with its own chart. The first one changes size every 2.5 s, from desktop to phone
+    proportions, and the chart follows every intermediate step. Drag its corner to resize it by hand.</p>
+
+  <h2>Live demo in a frame that keeps resizing</h2>
   <div class="bar">
     <button id="toggle">Pause resizing</button>
     <span id="size"></span>
   </div>
-  <div class="frame" id="a" style="width: 900px; height: 420px"><iframe src="/?embed=1&symbol=ETH/USD" title="Live chart, embedded"></iframe></div>
-  <div class="frame" id="b"><iframe src="/vanilla.html?symbol=SOL/USD" title="Vanilla JS chart"></iframe></div>
+  <p></p>
+  <div class="frame" id="a" style="width: 900px; height: 420px"><iframe data-src="/?embed=1&symbol=ETH/USD" title="Live chart, embedded"></iframe></div>
+
+  <h2>The vanilla JS page in a fixed frame</h2>
+  <div class="frame" id="b"><iframe data-src="/vanilla.html?symbol=SOL/USD" title="Vanilla JS chart"></iframe></div>
 </main>
 <script>
+  // The frames and the page links follow this page's theme.
+  const theme = document.documentElement.dataset.theme;
+  for (const f of document.querySelectorAll("iframe")) f.src = f.dataset.src + "&theme=" + theme;
+  if (new URLSearchParams(location.search).get("theme")) {
+    for (const l of document.querySelectorAll("a[data-keep]")) l.href = l.pathname + "?theme=" + theme;
+  }
+
   // Cycle through desktop, tablet and phone-like sizes; the CSS transition makes every step a stream of resizes.
   const sizes = [[900, 420], [360, 640], [640, 300], [1100, 520], [320, 240], [760, 480]];
   const a = document.getElementById("a");
@@ -40,7 +80,7 @@
   let running = true;
   const step = () => {
     const [w, h] = sizes[i++ % sizes.length];
-    a.style.width = Math.min(w, document.body.clientWidth - 32) + "px";
+    a.style.width = Math.min(w, a.parentElement.clientWidth - 40) + "px";
     a.style.height = h + "px";
   };
   new ResizeObserver(() => (label.textContent = `${Math.round(a.clientWidth)} × ${Math.round(a.clientHeight)} px`)).observe(a);

@@ -1,5 +1,8 @@
 // Test harness: integrates the chart through its public API only, the way a host app would.
-import { createChart, type Bar, type Chart, type Gap, type UpdateResult } from "../src/index.js";
+import { createChart, type Bar, type Chart, type Gap, type ThemeName, type UpdateResult } from "../src/index.js";
+
+/** Resolved by the inline script in harness.html (?theme= or the system preference). */
+const theme: ThemeName = document.documentElement.dataset.theme === "ink" ? "ink" : "paper";
 
 const $ = (id: string) => document.getElementById(id)!;
 /** Next frame, or 100 ms if the browser is not painting (background tab). Cleans up whichever loses. */
@@ -37,8 +40,31 @@ function summary(id: string, rows: Row[], extra = "") {
   const pass = rows.filter((r) => r.status === "PASS").length;
   const fail = rows.filter((r) => r.status === "FAIL").length;
   const verdict = fail ? "FAIL" : pass ? "PASS" : "INFO";
-  $(id).innerHTML = `<span class="${verdict}">${pass + fail ? verdict : "Not measured"}</span> · ${pass} passed, ${fail} failed ${extra}`;
+  const word = pass + fail ? verdict : "not measured";
+  const span = Object.assign(document.createElement("span"), { className: verdict, textContent: word });
+  $(id).replaceChildren(span, ` · ${pass} passed, ${fail} failed ${extra}`);
+  // Totals table at the top of the report.
+  const note = extra.replace(/^· /, "");
+  const fill = (tr: Element, w: string, cls: string, p: number, f: number, n: string) => {
+    const [res, passed, failed, last] = [...tr.querySelectorAll("td")];
+    res.textContent = w;
+    res.className = cls;
+    passed.textContent = String(p);
+    failed.textContent = String(f);
+    failed.className = f ? "num FAIL" : "num";
+    last.textContent = n;
+  };
+  const row = document.querySelector(`#totals tr[data-sum="${id}"]`);
+  if (!row) return;
+  fill(row, word, verdict, pass, fail, note);
+  totals.set(id, { pass, fail });
+  const all = [...totals.values()];
+  const tp = all.reduce((a, r) => a + r.pass, 0);
+  const tf = all.reduce((a, r) => a + r.fail, 0);
+  const tv = tf ? "FAIL" : tp ? "PASS" : "INFO";
+  fill($("total-row"), tp + tf ? tv : "not measured", tv, tp, tf, `${all.length} of 3 sections run`);
 }
+const totals = new Map<string, { pass: number; fail: number }>();
 
 const check = (name: string, expected: string | number, actual: string | number, input?: string): Row => ({
   name,
@@ -47,7 +73,7 @@ const check = (name: string, expected: string | number, actual: string | number,
   actual: String(actual),
   status: String(expected) === String(actual) ? "PASS" : "FAIL",
 });
-const info = (name: string, actual: string | number): Row => ({ name, expected: "—", actual: String(actual), status: "INFO" });
+const info = (name: string, actual: string | number): Row => ({ name, expected: "", actual: String(actual), status: "INFO" });
 
 /** Deterministic 1-minute bars ending just before `end`. */
 function makeBars(n: number, end: number, start = 100): Bar[] {
@@ -192,7 +218,7 @@ async function runLifecycle() {
     for (let i = 0; i < N; i++) {
       const div = document.createElement("div");
       sandbox.append(div);
-      const c = createChart(div, { interval: 60, timeframes: [60, 300] });
+      const c = createChart(div, { interval: 60, timeframes: [60, 300], theme });
       const bars = makeBars(500, 1_700_000_040, 100 + i);
       c.setHistory(bars);
       for (let k = 0; k < 20; k++) c.pushTick({ time: 1_700_000_040 + k * 2, price: 100 + i + k * 0.01, seq: k + 1 });
@@ -229,14 +255,14 @@ async function runLifecycle() {
     check("destroy() resource report, all fields summed", 0, sum.report),
     check("DOM nodes left in the container", 0, sum.dom),
     check("destroy() twice does not throw", "ok", secondDestroyOk ? "ok" : "threw"),
-    check("pushTick after destroy is rejected, not thrown", "rejected", afterDestroy ? (afterDestroy as UpdateResult).kind : "—"),
+    check("pushTick after destroy is rejected, not thrown", "rejected", afterDestroy ? (afterDestroy as UpdateResult).kind : "none"),
     check("Audit: event listeners still attached", 0, leaks.listeners),
-    check("Audit: listeners on window/document", 0, leaks.onGlobal),
+    check("Audit: listeners on window or document", 0, leaks.onGlobal),
     check("Audit: animation frames pending", 0, leaks.rafs),
-    { ...check("Audit: timers/intervals pending", 0, leaks.timers), ...(leaks.timers ? { actual: `${leaks.timers} (${leaks.timerOrigins.join("; ")})` } : {}) },
+    { ...check("Audit: timers and intervals pending", 0, leaks.timers), ...(leaks.timers ? { actual: `${leaks.timers} (${leaks.timerOrigins.join("; ")})` } : {}) },
     check("Audit: ResizeObservers still observing", 0, leaks.observers),
     info("Listeners per live chart (avg)", (aliveListeners / N).toFixed(1)),
-    info("Time per create → render → destroy", `${(ms / N).toFixed(1)} ms`),
+    info("Time per create, render, destroy", `${(ms / N).toFixed(1)} ms`),
     info("JS heap delta (Chrome only, GC-dependent)", heap0 != null && heap1 != null ? `${((heap1 - heap0) / 1048576).toFixed(2)} MB` : "n/a"),
   ];
   table("life-table", rows);
@@ -252,7 +278,7 @@ let scriptChart: Chart | null = null;
 
 async function runScript() {
   scriptChart?.destroy();
-  const c = createChart($("script-chart"), { interval: 60, timeframes: [60, 300] });
+  const c = createChart($("script-chart"), { interval: 60, timeframes: [60, 300], theme });
   scriptChart = c;
   const T = 1_700_000_040; // aligned to the minute
   const gapEvents: Gap[] = [];
@@ -323,7 +349,7 @@ let fpsChart: Chart | null = null;
 
 async function runFps() {
   fpsChart?.destroy();
-  const c = createChart($("fps-chart"), { interval: 60, timeframes: [60, 300] });
+  const c = createChart($("fps-chart"), { interval: 60, timeframes: [60, 300], theme });
   fpsChart = c;
   const now = Math.floor(Date.now() / 1000 / 60) * 60;
   const hist = makeBars(2000, now, 50_000);

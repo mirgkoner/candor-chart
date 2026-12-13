@@ -102,9 +102,16 @@ export class Series {
     return lo;
   }
 
+  /**
+   * True once any bar carried volume. Sticky until the next setHistory(), so a layout that
+   * depends on it (the volume pane) changes at most once and never while scrolling.
+   */
+  hasVolume = false;
+
   /** Replace everything with history. Bars are sorted, aligned and de-duplicated (last wins). */
   setHistory(history: readonly Bar[]) {
     this.bars = normalize(history, this.interval);
+    this.hasVolume = this.bars.some((b) => b.volume > 0);
     this.confirmed = new Set(this.bars.map((b) => b.time));
     this.spans.clear();
     this.recent = [];
@@ -122,15 +129,22 @@ export class Series {
     const incoming = normalize(history, this.interval);
     if (!incoming.length) return 0;
     const gapsBefore = this.gaps().length;
-    const byTime = new Map(this.bars.map((b) => [b.time, b]));
+    // Both lists are sorted and unique: one linear pass, the incoming bar wins on equal times.
+    const old = this.bars;
+    const merged: Bar[] = [];
     let inserted = 0;
+    let i = 0;
     for (const b of incoming) {
-      if (!byTime.has(b.time)) inserted++;
-      byTime.set(b.time, b);
+      while (i < old.length && old[i].time < b.time) merged.push(old[i++]);
+      if (i < old.length && old[i].time === b.time) i++;
+      else inserted++;
+      merged.push(b);
       this.confirmed.add(b.time);
       this.spans.delete(b.time);
+      if (b.volume > 0) this.hasVolume = true;
     }
-    this.bars = [...byTime.values()].sort((a, b) => a.time - b.time);
+    while (i < old.length) merged.push(old[i++]);
+    this.bars = merged;
     const filled = gapsBefore - this.gaps().length;
     if (filled > 0) this.stats.gapsFilled += filled;
     this._version++;
@@ -143,6 +157,7 @@ export class Series {
     if (!validBar(bar)) return this.reject("invalid", `bad bar at ${bar?.time}`);
     const t = align(bar.time, this.interval);
     const last = this.last();
+    if (bar.volume > 0) this.hasVolume = true;
     if (!last || t > last.time) return this.append({ ...bar, time: t });
     if (t === last.time) {
       this.bars[this.bars.length - 1] = { ...bar, time: t };
@@ -163,6 +178,7 @@ export class Series {
     const k: TickKey = { t: tick.time, s: tick.seq ?? 0, p: tick.price };
     const last = this.last();
     const vol = tick.volume ?? 0;
+    if (vol > 0) this.hasVolume = true;
     const fresh = (): Bar => ({ time: t, open: tick.price, high: tick.price, low: tick.price, close: tick.price, volume: vol });
 
     if (!last || t > last.time) {

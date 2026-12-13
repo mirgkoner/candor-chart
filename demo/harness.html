@@ -4,67 +4,115 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Tape · test harness</title>
+<script>
+  (function () {
+    var t = new URLSearchParams(location.search).get("theme");
+    if (t !== "ink" && t !== "paper") t = matchMedia("(prefers-color-scheme: dark)").matches ? "ink" : "paper";
+    document.documentElement.dataset.theme = t;
+  })();
+</script>
 <style>
-  :root { --bg: #0e1117; --panel: #131821; --line: #1f2632; --text: #c9d1d9; --muted: #6e7681; --pass: #26a69a; --fail: #ef5350; --accent: #58a6ff; }
+  :root {
+    --bg: #f6f3ea; --ink: #1c1b18; --muted: #6b6558; --rule: #d9d2bf; --accent: #1d3fbf; --down: #c0341d;
+    --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+    --mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
+    color-scheme: light;
+  }
+  :root[data-theme="ink"] { --bg: #14130f; --ink: #ebe6d8; --muted: #a39d8d; --rule: #37342c; --accent: #9db2ff; --down: #f0705a; color-scheme: dark; }
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-  main { max-width: 1100px; margin: 0 auto; padding: 16px; display: grid; gap: 18px; }
-  h1 { font-size: 18px; margin: 0; } h2 { font-size: 15px; margin: 0 0 4px; }
-  p { margin: 4px 0 10px; color: var(--muted); }
-  a { color: var(--accent); }
-  section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px; overflow-x: auto; }
-  button { font: inherit; color: inherit; background: #1c2a3f; border: 1px solid var(--accent); border-radius: 6px; min-height: 40px; padding: 0 14px; cursor: pointer; }
-  button:disabled { opacity: .5; cursor: wait; }
-  table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
-  th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
-  th { color: var(--muted); font-weight: 500; }
-  td.mono, code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; }
-  .PASS { color: var(--pass); font-weight: 600; } .FAIL { color: var(--fail); font-weight: 600; } .INFO { color: var(--muted); }
-  .summary { font-size: 14px; margin: 8px 0; }
-  .chart { height: 260px; border: 1px solid var(--line); border-radius: 6px; margin: 10px 0; position: relative; }
-  #sandbox { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 4px; min-height: 0; }
-  #sandbox > div { height: 70px; border: 1px solid var(--line); }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 var(--serif); }
+  main { max-width: 1060px; margin: 0 auto; padding: 28px 20px 60px; }
+  a { color: var(--accent); text-underline-offset: 2px; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .top { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 4px 16px;
+    font-size: 14px; border-bottom: 1px solid var(--ink); padding-bottom: 6px; }
+  .top span { text-transform: uppercase; letter-spacing: .09em; font-size: 12px; color: var(--muted); }
+  .top nav a { display: inline-block; padding: 10px 0; margin-left: 14px; }
+  .top nav a:first-child { margin-left: 0; }
+  h1 { font: 600 30px/1.15 var(--serif); margin: 22px 0 8px; }
+  h2 { font: 600 19px/1.25 var(--serif); margin: 0 0 4px; }
+  h2 .n { font-family: var(--mono); font-size: 15px; font-weight: 400; color: var(--muted); margin-right: 10px; }
+  p { margin: 0 0 12px; max-width: 68ch; }
+  .lede { color: var(--muted); }
+  code { font: 13px var(--mono); }
+  section { border-top: 1px solid var(--rule); padding: 20px 0 6px; margin-top: 22px; overflow-x: auto; }
+  button { font: 13px/1 var(--mono); color: var(--ink); background: transparent; border: 1px solid var(--ink); border-radius: 0;
+    min-height: 40px; padding: 0 16px; cursor: pointer; }
+  button:hover { border-color: var(--accent); color: var(--accent); }
+  button:disabled { color: var(--muted); border-color: var(--rule); cursor: wait; }
+  table { border-collapse: collapse; width: 100%; margin: 10px 0 14px; font: 12px/1.45 var(--mono); font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 4px 14px 4px 0; border-bottom: 1px solid var(--rule); vertical-align: top; font-weight: 400; }
+  thead th, table:not(#totals) tr:first-child th { font: 600 11px/1.4 var(--serif); text-transform: uppercase; letter-spacing: .09em;
+    color: var(--muted); border-bottom-color: var(--ink); }
+  td.num, th.num { text-align: right; }
+  tfoot th, tfoot td { border-top: 1px solid var(--ink); border-bottom: 0; }
+  /* Verdicts are words, not badges: PASS in plain ink, FAIL in vermilion bold. */
+  .PASS { color: var(--ink); } .FAIL { color: var(--down); font-weight: 700; } .INFO { color: var(--muted); }
+  .summary { font: 13px/1.5 var(--mono); margin: 10px 0 0; min-height: 1.5em; }
+  .chart { height: 260px; border: 1px solid var(--rule); margin: 10px 0; position: relative; }
+  #sandbox { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 4px; }
+  #sandbox > div { height: 70px; border: 1px solid var(--rule); }
 </style>
 </head>
 <body>
 <main>
-  <header>
-    <h1>Tape test harness</h1>
-    <p>Uses only the public API (<code>createChart</code>, <code>pushTick</code>, <code>destroy</code>, <code>debug</code>), the same
-      calls a host app would make. Plus an independent audit that wraps <code>addEventListener</code>, timers,
-      <code>requestAnimationFrame</code> and <code>ResizeObserver</code> while the test runs, so the chart's self-report is not taken on trust.
-      <a href="/">Live demo</a></p>
-    <button id="run-all">Run all</button>
-  </header>
+  <div class="top">
+    <span>Tape · charting library</span>
+    <nav aria-label="Pages"><a href="/" data-keep>Live demo</a><a href="/vanilla.html" data-keep>Vanilla JS</a><a href="/embed.html" data-keep>Embedded</a><a href="?theme=paper">paper</a> / <a href="?theme=ink" style="margin-left:0">ink</a></nav>
+  </div>
+  <h1>Test harness</h1>
+  <p class="lede">Three checks, run in this browser against the built library. They use only the public API
+    (<code>createChart</code>, <code>pushTick</code>, <code>destroy</code>, <code>debug</code>), the same calls a host app makes.
+    An independent audit wraps <code>addEventListener</code>, timers, <code>requestAnimationFrame</code> and
+    <code>ResizeObserver</code> while a check runs, so the chart's own report is not taken on trust.</p>
+  <p><button id="run-all">Run all three</button></p>
+
+  <table id="totals" aria-label="Totals">
+    <thead><tr><th scope="col">Section</th><th scope="col">Result</th><th scope="col" class="num">Passed</th><th scope="col" class="num">Failed</th><th scope="col">Note</th></tr></thead>
+    <tbody>
+      <tr data-sum="life-summary"><th scope="row">1. Lifecycle</th><td class="INFO">not run</td><td class="num">0</td><td class="num">0</td><td></td></tr>
+      <tr data-sum="script-summary"><th scope="row">2. Event script</th><td class="INFO">not run</td><td class="num">0</td><td class="num">0</td><td></td></tr>
+      <tr data-sum="fps-summary"><th scope="row">3. Throughput</th><td class="INFO">not run</td><td class="num">0</td><td class="num">0</td><td></td></tr>
+    </tbody>
+    <tfoot><tr id="total-row"><th scope="row">Total</th><td class="INFO">not run</td><td class="num">0</td><td class="num">0</td><td></td></tr></tfoot>
+  </table>
 
   <section>
-    <h2>1 · Lifecycle: create and destroy 50 charts</h2>
-    <p>Each chart gets 500 bars, 20 ticks, a timeframe switch and a resize, renders a frame, then is destroyed.</p>
-    <button id="run-life">Run</button>
+    <h2><span class="n">1</span>Lifecycle: create and destroy 50 charts</h2>
+    <p>Checks that <code>destroy()</code> leaves no listener, frame, timer, observer or DOM node behind. Each chart gets 500 bars,
+      20 ticks, a timeframe switch and a resize, renders one frame, then is destroyed.</p>
+    <button id="run-life">Run section 1</button>
     <div class="summary" id="life-summary"></div>
     <table id="life-table"></table>
     <div id="sandbox"></div>
   </section>
 
   <section>
-    <h2>2 · Deterministic event script</h2>
-    <p>History, then duplicates, out-of-order and late ticks, a missing interval, invalid input, bars and a burst.
-      Each row compares the returned <code>UpdateResult</code> with the documented rule.</p>
-    <button id="run-script">Run</button>
+    <h2><span class="n">2</span>Deterministic event script</h2>
+    <p>Checks that every update returns the documented <code>UpdateResult</code>: history, then duplicates, out-of-order and late ticks,
+      a missing interval, invalid input, bars and a burst.</p>
+    <button id="run-script">Run section 2</button>
     <div class="summary" id="script-summary"></div>
     <div class="chart" id="script-chart"></div>
     <table id="script-table"></table>
   </section>
 
   <section>
-    <h2>3 · Throughput: one tick every 16 ms for 5 s</h2>
-    <p>Measures the page frame rate while the chart takes ~60 updates per second (60× the real feed rate).</p>
-    <button id="run-fps">Run</button>
+    <h2><span class="n">3</span>Throughput: one tick every 16 ms for 5 s</h2>
+    <p>Checks that the page keeps its frame rate while the chart takes about 60 updates per second, 60 times the real feed rate.</p>
+    <button id="run-fps">Run section 3</button>
     <div class="summary" id="fps-summary"></div>
     <div class="chart" id="fps-chart"></div>
     <table id="fps-table"></table>
   </section>
 </main>
+<script>
+  // Carry an explicit ?theme= to the other pages.
+  (function () {
+    var t = new URLSearchParams(location.search).get("theme");
+    if (t === "ink" || t === "paper") document.querySelectorAll("a[data-keep]").forEach(function (a) { a.href = a.pathname + "?theme=" + t; });
+  })();
+</script>
 <script type="module" src="/dist/demo/harness.js"></script>
 </body>
 </html>

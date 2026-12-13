@@ -229,6 +229,65 @@ function serialize(scene: unknown): string {
   return `{\n  "main": ${list(s.main)},\n  "overlay": ${list(s.overlay)}\n}\n`;
 }
 
+describe("ChartEngine history paging, volume pane and visible gaps", () => {
+  function bare(nBars: number, tfs = [I, 60 * I]) {
+    const e = new ChartEngine({ interval: I, timeframes: tfs, measureText });
+    const asked: number[] = [];
+    e.on("needHistory", (r) => asked.push(r.before));
+    return { e, asked };
+  }
+
+  test("needHistory fires when a coarser timeframe brings the oldest bar on screen, once per oldest bar", () => {
+    const { e, asked } = bare(2000);
+    e.setSize(W, H);
+    e.setHistory(makeBars(2000, I, 1));
+    assert.deepEqual(asked, [], "2000 one-minute bars fill the plot: nothing to ask for");
+
+    e.setTimeframe(60 * I); // 34 hourly bars: the left edge of the data is now visible
+    assert.deepEqual(asked, [T0]);
+    e.setTimeframe(I);
+    e.setTimeframe(60 * I);
+    e.render();
+    assert.deepEqual(asked, [T0], "the same oldest bar is not requested twice");
+
+    e.mergeHistory(makeBars(600, I, 2, T0 - 600 * I));
+    assert.deepEqual(asked, [T0, T0 - 600 * I], "after older bars arrive and the edge is still visible, ask again");
+  });
+
+  test("needHistory fires for a short first page, and only once the chart has a size", () => {
+    const { e, asked } = bare(30);
+    e.setHistory(makeBars(30, I, 1));
+    assert.deepEqual(asked, [], "no size yet: nothing is on screen");
+    e.setSize(W, H);
+    assert.deepEqual(asked, [T0]);
+  });
+
+  test("the volume pane takes space only when the data has volume", () => {
+    const withVolume = makeBars(200, I, 1);
+    const without = withVolume.map((b) => ({ ...b, volume: 0 }));
+    const a = new ChartEngine({ interval: I, measureText });
+    const b = new ChartEngine({ interval: I, measureText });
+    a.setSize(W, H);
+    b.setSize(W, H);
+    a.setHistory(withVolume);
+    b.setHistory(without);
+    assert.ok(b.context().priceHeight > a.context().priceHeight + 30, "no volume: the price pane gets the space");
+    // The first tick with volume turns the pane on; it stays on while scrolling.
+    b.pushTick({ time: T0 + 200 * I, price: 100, volume: 5 });
+    assert.equal(b.context().priceHeight, a.context().priceHeight);
+  });
+
+  test("describe() reports only the gaps inside the visible window", () => {
+    const bars = makeBars(5000, I, 1);
+    bars.splice(100, 3); // a gap far to the left of the live view
+    const e = new ChartEngine({ interval: I, measureText });
+    e.setSize(W, H);
+    e.setHistory(bars);
+    assert.equal(e.gaps().length, 1, "the full list still has it");
+    assert.deepEqual(e.describe().visible?.gaps, [], "but it is not in view");
+  });
+});
+
 describe("ChartEngine render determinism", () => {
   test("same state gives the same display list", () => {
     const a = normalize(goldenScene());

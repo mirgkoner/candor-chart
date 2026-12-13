@@ -26,6 +26,7 @@
     {"t":"text","x":455,"y":387,"text":"02:30","color":"#7d776a","size":11,"weight":400,"align":"center","baseline":"middle"},
     {"t":"text","x":575,"y":387,"text":"02:45","color":"#7d776a","size":11,"weight":400,"align":"center","baseline":"middle"},
     {"t":"text","x":695,"y":387,"text":"03:00","color":"#7d776a","size":11,"weight":400,"align":"center","baseline":"middle"},
+    {"t":"text","x":741,"y":387,"text":"UTC","color":"#7d776a","size":10,"align":"left","baseline":"middle"},
     {"t":"segments","stroke":"#1f7a4d","width":1,"dash":[2,3],"data":[0,294,735,294]},
     {"t":"text","x":739,"y":294.011,"text":"89.7839","color":"#fffdf7","size":11,"weight":600,"align":"left","baseline":"middle","bg":"#1f7a4d","pad":4},
     {"t":"text","x":8,"y":11,"text":"1m","color":"#1c1b18","size":12,"weight":600,"align":"left","baseline":"middle"}

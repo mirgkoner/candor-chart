@@ -6,7 +6,6 @@ import type { Theme } from "./api.js";
 import type { AggregatedBar } from "./aggregate.js";
 import type { MeasureText, Prim } from "./scene.js";
 import type { PriceRange } from "./pricescale.js";
-import type { Gap } from "./types.js";
 
 export interface OverlayContext {
   bars: readonly AggregatedBar[];
@@ -29,7 +28,6 @@ export interface OverlayContext {
   price(y: number): number;
   measure: MeasureText;
   pointer: { x: number; y: number } | null;
-  gaps: Gap[];
 }
 
 export interface Overlay {
