@@ -52,6 +52,9 @@
   .chart { height: 260px; border: 1px solid var(--rule); margin: 10px 0; position: relative; }
   #sandbox { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 4px; }
   #sandbox > div { height: 70px; border: 1px solid var(--rule); }
+  /* Fixed-size charts of sections 4 and 5; emptied when the section ends. */
+  .stage { display: flex; flex-wrap: wrap; gap: 8px; }
+  .stage > div { flex: none; outline: 1px solid var(--rule); margin: 10px 0 0; }
 </style>
 </head>
 <body>
@@ -61,11 +64,11 @@
     <nav aria-label="Pages"><a href="/" data-keep>Live demo</a><a href="/vanilla.html" data-keep>Vanilla JS</a><a href="/embed.html" data-keep>Embedded</a><a href="?theme=paper">paper</a> / <a href="?theme=ink" style="margin-left:0">ink</a></nav>
   </div>
   <h1>Test harness</h1>
-  <p class="lede">Three checks, run in this browser against the built library. They use only the public API
-    (<code>createChart</code>, <code>pushTick</code>, <code>destroy</code>, <code>debug</code>), the same calls a host app makes.
+  <p class="lede">Five checks, run in this browser against the built library. They use only the public API
+    (<code>createChart</code>, <code>pushTick</code>, <code>describe</code>, <code>on</code>, <code>destroy</code>, <code>debug</code>), the same calls a host app makes.
     An independent audit wraps <code>addEventListener</code>, timers, <code>requestAnimationFrame</code> and
     <code>ResizeObserver</code> while a check runs, so the chart's own report is not taken on trust.</p>
-  <p><button id="run-all">Run all three</button></p>
+  <p><button id="run-all">Run all five</button></p>
 
   <table id="totals" aria-label="Totals">
     <thead><tr><th scope="col">Section</th><th scope="col">Result</th><th scope="col" class="num">Passed</th><th scope="col" class="num">Failed</th><th scope="col">Note</th></tr></thead>
@@ -73,6 +76,8 @@
       <tr data-sum="life-summary"><th scope="row">1. Lifecycle</th><td class="INFO">not run</td><td class="num">0</td><td class="num">0</td><td></td></tr>
       <tr data-sum="script-summary"><th scope="row">2. Event script</th><td class="INFO">not run</td><td class="num">0</td><td class="num">0</td><td></td></tr>
       <tr data-sum="fps-summary"><th scope="row">3. Throughput</th><td class="INFO">not run</td><td class="num">0</td><td class="num">0</td><td></td></tr>
+      <tr data-sum="gest-summary"><th scope="row">4. Gestures</th><td class="INFO">not run</td><td class="num">0</td><td class="num">0</td><td></td></tr>
+      <tr data-sum="hyg-summary"><th scope="row">5. Data hygiene</th><td class="INFO">not run</td><td class="num">0</td><td class="num">0</td><td></td></tr>
     </tbody>
     <tfoot><tr id="total-row"><th scope="row">Total</th><td class="INFO">not run</td><td class="num">0</td><td class="num">0</td><td></td></tr></tfoot>
   </table>
@@ -104,6 +109,31 @@
     <div class="summary" id="fps-summary"></div>
     <div class="chart" id="fps-chart"></div>
     <table id="fps-table"></table>
+  </section>
+
+  <section>
+    <h2><span class="n">4</span>Gestures: mouse, keyboard and touch</h2>
+    <p>Checks what each gesture does to the view, read back through <code>describe()</code>, <code>getAnchor()</code> and the
+      <code>crosshair</code> event. Synthetic <code>PointerEvent</code>, <code>WheelEvent</code>, <code>KeyboardEvent</code> and
+      <code>dblclick</code> events are dispatched on the element the library puts in an 800 by 400 container holding 600 bars.
+      Also: the view is kept across a timeframe switch, an older page of history and a resize, and two linked charts do not feed back.</p>
+    <button id="run-gest">Run section 4</button>
+    <div class="summary" id="gest-summary"></div>
+    <div class="stage" id="gest-stage"></div>
+    <table id="gest-table"></table>
+  </section>
+
+  <section>
+    <h2><span class="n">5</span>Data hygiene: what the chart leaves in the page</h2>
+    <p>Checks that the series stays inside the chart: nothing on <code>window</code>, two canvases and a short status text in the DOM,
+      no bars in <code>JSON.stringify(chart)</code> or <code>describe()</code>, one bar per <code>crosshair</code> event, nothing left
+      after <code>destroy()</code>. Run with 500 and with 50,000 bars.</p>
+    <p class="lede">Not checked, and not checkable from here: any data that reaches the browser can be read by its user, in the
+      network tab or off the canvas. Real protection of the data is the server's job.</p>
+    <button id="run-hyg">Run section 5</button>
+    <div class="summary" id="hyg-summary"></div>
+    <div class="stage" id="hyg-stage"></div>
+    <table id="hyg-table"></table>
   </section>
 </main>
 <script>

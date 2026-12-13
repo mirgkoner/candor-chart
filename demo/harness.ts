@@ -1,5 +1,5 @@
 // Test harness: integrates the chart through its public API only, the way a host app would.
-import { createChart, type Bar, type Chart, type Gap, type ThemeName, type UpdateResult } from "../src/index.js";
+import { createChart, type Bar, type Chart, type CrosshairInfo, type Gap, type ThemeName, type UpdateResult } from "../src/index.js";
 
 /** Resolved by the inline script in harness.html (?theme= or the system preference). */
 const theme: ThemeName = document.documentElement.dataset.theme === "ink" ? "ink" : "paper";
@@ -62,7 +62,7 @@ function summary(id: string, rows: Row[], extra = "") {
   const tp = all.reduce((a, r) => a + r.pass, 0);
   const tf = all.reduce((a, r) => a + r.fail, 0);
   const tv = tf ? "FAIL" : tp ? "PASS" : "INFO";
-  fill($("total-row"), tp + tf ? tv : "not measured", tv, tp, tf, `${all.length} of 3 sections run`);
+  fill($("total-row"), tp + tf ? tv : "not measured", tv, tp, tf, `${all.length} of ${document.querySelectorAll("#totals tbody tr").length} sections run`);
 }
 const totals = new Map<string, { pass: number; fail: number }>();
 
@@ -74,6 +74,14 @@ const check = (name: string, expected: string | number, actual: string | number,
   status: String(expected) === String(actual) ? "PASS" : "FAIL",
 });
 const info = (name: string, actual: string | number): Row => ({ name, expected: "", actual: String(actual), status: "INFO" });
+/** A check whose verdict is a condition rather than string equality; both sides are still printed. */
+const verify = (name: string, expected: string, actual: string | number, ok: boolean, input?: string): Row => ({
+  name,
+  input,
+  expected,
+  actual: String(actual),
+  status: ok ? "PASS" : "FAIL",
+});
 
 /** Deterministic 1-minute bars ending just before `end`. */
 function makeBars(n: number, end: number, start = 100): Bar[] {
@@ -403,8 +411,442 @@ async function runFps() {
   summary("fps-summary", rows, document.hidden ? "· tab was hidden, browsers throttle frames" : "");
 }
 
+// ---------------------------------------------------------------- shared by sections 4 and 5
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+/** Poll until `cond` holds or `timeout` ms pass. Background tabs throttle timers, hence the slack. */
+async function waitFor(cond: () => boolean, timeout: number): Promise<boolean> {
+  const t0 = performance.now();
+  while (!cond() && performance.now() - t0 < timeout) await sleep(25);
+  return cond();
+}
+
+/** A fixed-size container appended to a stage element; the stage is emptied when the section ends. */
+function stage(id: string, width: number, height: number): HTMLDivElement {
+  const div = document.createElement("div");
+  div.style.width = `${width}px`;
+  div.style.height = `${height}px`;
+  $(id).append(div);
+  return div;
+}
+
+const MOUSE = 9001; // pointer ids no real device uses, so a real mouse over the page cannot interfere
+
+/**
+ * Synthetic input for one chart. Events go to the element the library put in the container
+ * (`container.firstElementChild`), with client coordinates computed from its bounding box, the
+ * way the browser would deliver them. Nothing inside the library is touched.
+ */
+function driver(container: HTMLElement) {
+  const el = container.firstElementChild as HTMLElement;
+  // Observe setPointerCapture: a synthetic pointer id is not an active pointer, so the browser
+  // rejects it. The wrapper rethrows, so the library sees exactly what the browser did.
+  const capture = { calls: 0, threw: 0, error: "" };
+  const native = el.setPointerCapture;
+  el.setPointerCapture = function (this: HTMLElement, id: number) {
+    capture.calls++;
+    try {
+      native.call(this, id);
+    } catch (e) {
+      capture.threw++;
+      capture.error = (e as Error).name;
+      throw e;
+    }
+  };
+  const at = (x: number, y: number) => {
+    const r = el.getBoundingClientRect();
+    return { clientX: r.left + x, clientY: r.top + y };
+  };
+  const base = { bubbles: true, cancelable: true, composed: true, view: window };
+  const touching = new Set<number>();
+  type Kind = "mouse" | "touch";
+  const pointer = (type: string, id: number, kind: Kind, x: number, y: number, buttons: number) => {
+    const isPrimary = kind === "mouse" || touching.size === 0 || [...touching][0] === id;
+    if (kind === "touch" && type === "pointerdown") touching.add(id);
+    if (kind === "touch" && type === "pointerup") touching.delete(id);
+    return el.dispatchEvent(
+      new PointerEvent(type, {
+        ...base,
+        ...at(x, y),
+        pointerId: id,
+        pointerType: kind,
+        isPrimary,
+        button: type === "pointermove" || type === "pointerleave" ? -1 : 0,
+        buttons,
+        pressure: buttons ? 0.5 : 0,
+        width: kind === "touch" ? 24 : 1,
+        height: kind === "touch" ? 24 : 1,
+      }),
+    );
+  };
+  const api = {
+    capture,
+    down: (id: number, kind: Kind, x: number, y: number) => pointer("pointerdown", id, kind, x, y, 1),
+    move: (id: number, kind: Kind, x: number, y: number, buttons = 1) => pointer("pointermove", id, kind, x, y, buttons),
+    up: (id: number, kind: Kind, x: number, y: number) => pointer("pointerup", id, kind, x, y, 0),
+    leave: (x: number, y: number) => pointer("pointerleave", MOUSE, "mouse", x, y, 0),
+    /** Press, move in `steps` equal moves, release. */
+    drag(id: number, kind: Kind, x0: number, y0: number, x1: number, y1: number, steps = 10) {
+      api.down(id, kind, x0, y0);
+      for (let i = 1; i <= steps; i++) api.move(id, kind, x0 + ((x1 - x0) * i) / steps, y0 + ((y1 - y0) * i) / steps);
+      api.up(id, kind, x1, y1);
+    },
+    /** Press and release on the same spot: a click (mouse) or a tap (touch). */
+    click(id: number, kind: Kind, x: number, y: number) {
+      api.down(id, kind, x, y);
+      api.up(id, kind, x, y);
+    },
+    /** Returns true when the library called preventDefault(). */
+    wheel: (x: number, y: number, deltaX: number, deltaY: number) => !el.dispatchEvent(new WheelEvent("wheel", { ...base, ...at(x, y), deltaX, deltaY, deltaMode: 0 })),
+    key: (key: string) => el.dispatchEvent(new KeyboardEvent("keydown", { ...base, key })),
+    dblclick: (x: number, y: number) => el.dispatchEvent(new MouseEvent("dblclick", { ...base, ...at(x, y), button: 0, detail: 2 })),
+  };
+  return api;
+}
+
+/** Bar times printed relative to T, in minutes. */
+const relTo = (T: number) => (t: number) => {
+  const m = (t - T) / 60;
+  return m === 0 ? "T" : `T${m > 0 ? "+" : "-"}${+Math.abs(m).toFixed(1)}m`;
+};
+
+const aborted = (e: unknown): Row => ({ name: "Section aborted by an exception", expected: "no exception", actual: String((e as Error)?.message ?? e), status: "FAIL" });
+
+// ---------------------------------------------------------------- 4. gestures
+
+async function runGestures() {
+  const rows: Row[] = [];
+  $("gest-stage").replaceChildren();
+  const charts: Chart[] = [];
+  const uncaught: string[] = [];
+  const onError = (e: ErrorEvent) => uncaught.push(e.message);
+  window.addEventListener("error", onError);
+  const T = 1_700_000_040; // aligned to the minute
+  const rel = relTo(T);
+  const opts = { interval: 60, timeframes: [60, 300], theme };
+  const t0 = performance.now();
+  try {
+    const box = stage("gest-stage", 800, 400);
+    const c = createChart(box, opts);
+    charts.push(c);
+    c.setHistory(makeBars(600, T));
+    await frame();
+    const d = driver(box);
+    const xh: (CrosshairInfo | null)[] = [];
+    c.on("crosshair", (i) => xh.push(i));
+    const vis = () => {
+      const v = c.describe().visible;
+      if (!v) throw new Error("describe().visible is null: the chart has no size or no data");
+      return v;
+    };
+    const live = () => c.describe().followingLive;
+    const anchorText = () => {
+      const a = c.getAnchor();
+      return a === null ? "null" : rel(a);
+    };
+
+    // ---- mouse
+    let a = vis();
+    rows.push(verify("Chart starts following live", "followingLive=true", `followingLive=${live()}, ${a.bars} bars visible`, live(), "createChart in 800×400, setHistory(600 bars)"));
+    d.drag(MOUSE, "mouse", 300, 150, 500, 150);
+    let b = vis();
+    rows.push(verify("Mouse: drag to the right shows older bars", "followingLive=false, from earlier", `followingLive=${live()}, from ${rel(a.from)} → ${rel(b.from)}`, !live() && b.from < a.from, "pointerdown (300,150), 10 moves to (500,150), pointerup"));
+
+    a = vis();
+    const consumed = d.wheel(400, 150, 0, -300);
+    b = vis();
+    rows.push(verify("Wheel: negative deltaY zooms in", "fewer bars visible", `${a.bars} → ${b.bars} bars`, b.bars < a.bars, "wheel deltaY=-300 at (400,150)"));
+    rows.push(check("Wheel: the event is consumed, the page does not scroll", "defaultPrevented", consumed ? "defaultPrevented" : "not prevented", "same event"));
+    a = vis();
+    d.wheel(400, 150, -160, 0);
+    b = vis();
+    rows.push(verify("Wheel: deltaX pans without zooming", "from moves, bar count within 1", `from ${rel(a.from)} → ${rel(b.from)}, ${a.bars} → ${b.bars} bars`, b.from !== a.from && Math.abs(b.bars - a.bars) <= 1, "wheel deltaX=-160"));
+
+    // ---- keyboard
+    a = vis();
+    d.key("ArrowLeft");
+    b = vis();
+    rows.push(verify("Keyboard: ArrowLeft pans back", "from and to earlier", `from ${rel(a.from)} → ${rel(b.from)}, to ${rel(a.to)} → ${rel(b.to)}`, b.from < a.from && b.to < a.to, 'keydown "ArrowLeft"'));
+    d.key("End");
+    rows.push(check("Keyboard: End returns to live", "followingLive=true", `followingLive=${live()}`, 'keydown "End"'));
+    a = vis();
+    d.key("+");
+    b = vis();
+    rows.push(verify("Keyboard: plus zooms in", "fewer bars visible", `${a.bars} → ${b.bars} bars`, b.bars < a.bars, 'keydown "+"'));
+
+    // ---- click, anchor, double click
+    c.setAnchor(null);
+    d.click(MOUSE, "mouse", 300, 150);
+    rows.push(verify("Mouse: click on a candle sets the anchor", "getAnchor() is a bar time", `getAnchor() = ${anchorText()}`, c.getAnchor() !== null, "pointerdown + pointerup at (300,150)"));
+    d.key("Escape");
+    rows.push(check("Keyboard: Escape clears the anchor", "getAnchor() = null", `getAnchor() = ${anchorText()}`, 'keydown "Escape"'));
+    d.drag(MOUSE, "mouse", 300, 150, 520, 150);
+    const wasPast = !live();
+    d.click(MOUSE, "mouse", 300, 150);
+    d.click(MOUSE, "mouse", 300, 150);
+    d.dblclick(300, 150);
+    rows.push(verify("Mouse: double click with no anchor, in the past, returns to live", "followingLive=true", `before: followingLive=${!wasPast}; after: followingLive=${live()}`, wasPast && live(), "drag to the past, then click, click, dblclick at (300,150)"));
+    rows.push(check("Mouse: that double click leaves no anchor behind", "getAnchor() = null", `getAnchor() = ${anchorText()}`, "same gesture"));
+
+    // ---- touch
+    d.key("End");
+    c.setAnchor(null);
+    a = vis();
+    let mark = xh.length;
+    d.drag(9101, "touch", 300, 150, 460, 150, 8);
+    b = vis();
+    const during = xh.slice(mark);
+    rows.push(verify("Touch: one-finger drag pans", "followingLive=false, from earlier", `followingLive=${live()}, from ${rel(a.from)} → ${rel(b.from)}`, !live() && b.from < a.from, "touch pointerdown (300,150), 8 moves to (460,150), pointerup"));
+    rows.push(verify("Touch: a panning finger shows no crosshair", "no 'crosshair' event with a bar", `${during.length} events, ${during.filter((i) => i?.bar).length} with a bar`, during.every((i) => !i?.bar), "same gesture"));
+
+    const pinch = (from: number, to: number) => {
+      const cx = 400;
+      d.down(9102, "touch", cx - from / 2, 150);
+      d.down(9103, "touch", cx + from / 2, 150);
+      for (let i = 1; i <= 5; i++) {
+        const w = from + ((to - from) * i) / 5;
+        d.move(9102, "touch", cx - w / 2, 150);
+        d.move(9103, "touch", cx + w / 2, 150);
+      }
+      d.up(9102, "touch", cx - to / 2, 150);
+      d.up(9103, "touch", cx + to / 2, 150);
+    };
+    a = vis();
+    pinch(200, 400);
+    b = vis();
+    rows.push(verify("Touch: two-finger spread zooms in", "fewer bars visible", `${a.bars} → ${b.bars} bars`, b.bars < a.bars, "two touch pointers, 200 px apart → 400 px apart"));
+    a = vis();
+    pinch(400, 200);
+    b = vis();
+    rows.push(verify("Touch: two-finger pinch zooms out", "more bars visible", `${a.bars} → ${b.bars} bars`, b.bars > a.bars, "two touch pointers, 400 px apart → 200 px apart"));
+
+    c.setAnchor(null);
+    mark = xh.length;
+    d.click(9104, "touch", 260, 120);
+    const parked = xh[xh.length - 1];
+    rows.push(verify("Touch: short tap sets the anchor", "getAnchor() is a bar time", `getAnchor() = ${anchorText()}`, c.getAnchor() !== null, "touch pointerdown + pointerup at (260,120)"));
+    rows.push(verify("Touch: the tap parks the crosshair on that candle", "'crosshair' event with the anchored bar", xh.length > mark && parked?.bar ? `bar ${rel(parked.bar.time)}` : "no event with a bar", xh.length > mark && parked?.bar?.time === c.getAnchor(), "same gesture"));
+
+    const anchorBefore = anchorText();
+    mark = xh.length;
+    let barAt = 0;
+    const off = c.on("crosshair", (i) => {
+      if (i?.bar && !barAt) barAt = performance.now();
+    });
+    const downAt = performance.now();
+    d.down(9105, "touch", 420, 180);
+    const early = xh.slice(mark).some((i) => i?.bar);
+    await waitFor(() => barAt > 0, 3000);
+    off();
+    const held = xh.length > mark ? xh[xh.length - 1] : null;
+    d.up(9105, "touch", 420, 180);
+    const lifted = xh[xh.length - 1];
+    rows.push(verify("Touch: long press shows the crosshair", "no bar at touch down, a bar after the hold", `at touch down: ${early ? "bar" : "none"}; ${barAt ? `after ${Math.round(barAt - downAt)} ms: bar ${held?.bar ? rel(held.bar.time) : "?"}` : "after 3000 ms: none"}`, !early && barAt > 0 && !!held?.bar, "touch pointerdown at (420,180), held still (the library waits 350 ms)"));
+    rows.push(check("Touch: lifting the finger hides it", "'crosshair' event with null", lifted === null && barAt > 0 ? "'crosshair' event with null" : `last event: ${lifted?.bar ? "bar" : lifted === null ? "null, but no bar before it" : "no bar"}`, "pointerup"));
+    rows.push(check("Touch: a long press is not a tap", `getAnchor() = ${anchorBefore}`, `getAnchor() = ${anchorText()}`, "same gesture"));
+
+    // ---- view kept across data and timeframe changes
+    c.setAnchor(null);
+    d.key("End");
+    const centre1m = (v: { from: number; to: number }) => (v.from + v.to + 60) / 2;
+    for (let i = 0; i < 300 && centre1m(vis()) > T - 300 * 60; i++) d.wheel(400, 150, -120, 0);
+    const pastBefore = !live();
+    a = vis();
+    c.setTimeframe(300);
+    b = vis();
+    const ca = centre1m(a);
+    const cb = (b.from + b.to + 300) / 2;
+    rows.push(verify("Timeframe switch in the past keeps the centre time", "centre moves ≤ 300 s (one 5m bar), followingLive=false", `centre ${rel(ca)} → ${rel(cb)}: ${Math.abs(cb - ca)} s; followingLive=${live()}`, pastBefore && Math.abs(cb - ca) <= 300 && !live(), "pan to about T-300m, setTimeframe(300)"));
+    c.setTimeframe(60);
+    a = vis();
+    const stillPast = !live();
+    const merged = c.mergeHistory(makeBars(300, T - 600 * 60));
+    b = vis();
+    rows.push(verify("mergeHistory with older bars does not move the view", "from and to unchanged, 300 bars merged", `from ${rel(a.from)} → ${rel(b.from)}, to ${rel(a.to)} → ${rel(b.to)}, ${merged} merged`, stillPast && merged === 300 && a.from === b.from && a.to === b.to, "in the past at 1m, mergeHistory(300 bars before the oldest)"));
+
+    // ---- resize
+    d.key("End");
+    box.style.width = "640px";
+    box.style.height = "320px";
+    await frame();
+    await frame();
+    const delivered = box.querySelector("canvas")?.style.width === "640px";
+    if (delivered) rows.push(check("Resize: container shrinks while live (ResizeObserver)", "followingLive=true", `followingLive=${live()}`, "container 800×400 → 640×320, two frames"));
+    else rows.push({ ...info("Resize: container shrinks while live (ResizeObserver)", "not measured: the browser did not deliver the observer callback (tab not painting)"), input: "container 800×400 → 640×320, two frames" });
+
+    const box2 = stage("gest-stage", 800, 400);
+    const r = createChart(box2, { ...opts, autoSize: false });
+    charts.push(r);
+    r.setHistory(makeBars(600, T));
+    const before2 = r.describe();
+    let resizeError = "";
+    try {
+      r.resize(520, 300);
+    } catch (e) {
+      resizeError = (e as Error).message;
+    }
+    const after2 = r.describe();
+    rows.push(verify("Resize: resize() with autoSize:false keeps following live", "no throw, followingLive=true", resizeError ? `threw: ${resizeError}` : `no throw, followingLive=${after2.followingLive}, ${before2.visible?.bars ?? 0} → ${after2.visible?.bars ?? 0} bars`, !resizeError && before2.followingLive && after2.followingLive, "live at 800×400, resize(520, 300)"));
+    try {
+      r.resize(0, 0);
+      r.resize(520, 300);
+    } catch (e) {
+      resizeError = (e as Error).message;
+    }
+    rows.push(verify("Resize: to 0×0 and back (hidden container)", "no throw, followingLive=true", resizeError ? `threw: ${resizeError}` : `no throw, followingLive=${r.describe().followingLive}`, !resizeError && r.describe().followingLive, "resize(0, 0), resize(520, 300)"));
+
+    // ---- two charts driving each other's crosshair
+    const pair = [stage("gest-stage", 396, 200), stage("gest-stage", 396, 200)];
+    const [p, q] = pair.map((div) => {
+      const ch = createChart(div, opts);
+      charts.push(ch);
+      ch.setHistory(makeBars(200, T));
+      return ch;
+    });
+    let np = 0;
+    let nq = 0;
+    p.on("crosshair", (i) => (np++, q.setCrosshair(i?.time ?? null, i?.price)));
+    q.on("crosshair", (i) => (nq++, p.setCrosshair(i?.time ?? null, i?.price)));
+    const [dp, dq] = pair.map(driver);
+    let linkError = "";
+    const errorsBefore = uncaught.length;
+    let onA = [0, 0];
+    let onB = [0, 0];
+    try {
+      for (let i = 0; i < 20; i++) dp.move(MOUSE, "mouse", 60 + i * 10, 100, 0);
+      dp.leave(260, 100);
+      onA = [np, nq];
+      for (let i = 0; i < 20; i++) dq.move(MOUSE, "mouse", 60 + i * 10, 100, 0);
+      dq.leave(260, 100);
+      onB = [np - onA[0], nq - onA[1]];
+      p.setCrosshair(T - 600);
+      q.setCrosshair(null);
+    } catch (e) {
+      linkError = (e as Error).message;
+    }
+    rows.push(verify("Linked crosshairs: hover on A", "A emits, B emits nothing", `A ${onA[0]} events, B ${onA[1]} events`, onA[0] > 0 && onA[1] === 0, "A.on('crosshair') → B.setCrosshair and back; 20 mouse moves and a leave over A"));
+    rows.push(verify("Linked crosshairs: hover on B", "B emits, A emits nothing", `A ${onB[0]} events, B ${onB[1]} events`, onB[1] > 0 && onB[0] === 0, "20 mouse moves and a leave over B"));
+    rows.push(check("Linked crosshairs: no loop, nothing thrown", "ok", linkError ? `threw: ${linkError}` : uncaught.length > errorsBefore ? `uncaught: ${uncaught[errorsBefore]}` : "ok", "both gestures, then setCrosshair(time) and setCrosshair(null) from the host"));
+
+    rows.push({ ...info("setPointerCapture on synthetic pointers", `${d.capture.calls} calls, ${d.capture.threw} threw${d.capture.error ? ` (${d.capture.error})` : ""}; the library catches it and tracks the pointer itself`), input: "every pointerdown above" });
+  } catch (e) {
+    rows.push(aborted(e));
+  } finally {
+    window.removeEventListener("error", onError);
+  }
+  let left = 0;
+  for (const ch of charts) left += Object.values(ch.destroy()).reduce((x, y) => x + y, 0);
+  rows.push(check("Uncaught errors while events were dispatched", 0, uncaught.length ? `${uncaught.length} (${uncaught[0]})` : 0));
+  rows.push(check(`destroy() resource report of the ${charts.length} charts, summed`, 0, left));
+  $("gest-stage").replaceChildren();
+  table("gest-table", rows, true);
+  summary("gest-summary", rows, `· ${charts.length} charts, ${Math.round(performance.now() - t0)} ms`);
+}
+
+// ---------------------------------------------------------------- 5. data hygiene
+
+async function runHygiene() {
+  const rows: Row[] = [];
+  $("hyg-stage").replaceChildren();
+  const T = 1_700_000_040;
+  let c: Chart | null = null;
+  try {
+    const globalsBefore = new Set(Object.getOwnPropertyNames(window));
+    const box = stage("hyg-stage", 800, 400);
+    c = createChart(box, { interval: 60, timeframes: [60, 300], theme });
+    c.setHistory(makeBars(500, T));
+    await frame();
+    const added = Object.getOwnPropertyNames(window).filter((n) => !globalsBefore.has(n));
+    rows.push(check("Properties added to window by a chart (ESM build)", "none", added.join(", ") || "none"));
+    const small = JSON.stringify(c.describe());
+
+    // One hover: what a host listening to 'crosshair' receives.
+    const seen: (CrosshairInfo | null)[] = [];
+    const off = c.on("crosshair", (i) => seen.push(i));
+    driver(box).move(MOUSE, "mouse", 400, 150, 0);
+    off();
+    const payload = seen[seen.length - 1];
+    const payloadJson = JSON.stringify(payload ?? null);
+    const arrays = payload ? Object.values(payload).filter(Array.isArray).length : 0;
+    rows.push(verify("'crosshair' event carries one bar, not the series", "bar is one object, 0 arrays, < 500 chars", payload?.bar ? `bar is ${Array.isArray(payload.bar) ? "an array" : "one object"} (${Object.keys(payload.bar).join(", ")}), ${arrays} arrays, ${payloadJson.length} chars` : "no bar in the event", !!payload?.bar && !Array.isArray(payload.bar) && arrays === 0 && payloadJson.length < 500));
+
+    const bars = makeBars(50_000, T);
+    let t0 = performance.now();
+    c.setHistory(bars);
+    const setMs = performance.now() - t0;
+    const lastClose = bars[bars.length - 1].close;
+    const kinds: Record<string, number> = {};
+    t0 = performance.now();
+    for (let i = 0; i < 200; i++) {
+      const k = c.pushTick({ time: T + i * 0.25, price: lastClose * (1 + Math.sin(i) * 0.0005), seq: i + 1 }).kind;
+      kinds[k] = (kinds[k] ?? 0) + 1;
+    }
+    const tickUs = ((performance.now() - t0) / 200) * 1000;
+    await frame();
+    // The status region is filled by the chart's one-second clock, which a hidden tab pauses.
+    const status = box.querySelector('[role="status"]');
+    if (!document.hidden) await waitFor(() => !!status?.textContent, 1500);
+
+    const nodes = [...box.querySelectorAll("*")];
+    const tag = (e: Element) => e.tagName.toLowerCase() + (e.getAttribute("role") ? `[role=${e.getAttribute("role")}]` : "");
+    const root = box.firstElementChild;
+    const shape = `${nodes.length} elements: ${root ? `${tag(root)} > ${[...root.children].map(tag).join(", ")}` : "none"}`;
+    rows.push(check("Nodes in the container", "4 elements: div[role=application] > canvas, canvas, div[role=status]", box.childElementCount === 1 ? shape : `${box.childElementCount} children; ${shape}`));
+    rows.push(check("canvas elements", 2, box.querySelectorAll("canvas").length));
+    const dataAttrs = nodes.flatMap((e) => e.getAttributeNames().filter((n) => n.startsWith("data-")));
+    rows.push(check("data-* attributes on any node", "none", dataAttrs.join(", ") || "none"));
+    let outside = 0;
+    const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) if (!status?.contains(n)) outside += (n.textContent ?? "").length;
+    const total = (box.textContent ?? "").length;
+    rows.push(verify("Text in the container with 50,000 bars loaded", "< 1000 chars", `${total} chars`, total < 1000));
+    rows.push(check("Text outside the role=status region", "0 chars", `${outside} chars`));
+    const chartJson = JSON.stringify(c);
+    rows.push(verify("JSON.stringify(chart) holds no bars", '< 200 chars, no "open"', `${chartJson.length} chars: ${chartJson.slice(0, 60)}`, chartJson.length < 200 && !chartJson.includes("open")));
+    const d = c.describe();
+    const large = JSON.stringify(d);
+    rows.push(verify("JSON.stringify(describe()) with 500 bars", "< 3000 chars", `${small.length} chars`, small.length < 3000));
+    rows.push(verify("JSON.stringify(describe()) with 50,000 bars", "< 3000 chars, within 500 of the above", `${large.length} chars`, large.length < 3000 && Math.abs(large.length - small.length) < 500));
+    let longest = 0;
+    const walk = (o: unknown) => {
+      if (Array.isArray(o)) longest = Math.max(longest, o.length);
+      if (o && typeof o === "object") Object.values(o).forEach(walk);
+    };
+    walk(d);
+    const barKeys = ["open", "volume"].filter((k) => large.includes(`"${k}"`));
+    rows.push(verify("describe() does not include the series", 'no "open" or "volume" key, no array over 10 items', `keys: ${barKeys.join(", ") || "none"}; longest array: ${longest}`, barKeys.length === 0 && longest <= 10));
+
+    c.destroy();
+    rows.push(check("Container after destroy()", "0 nodes", `${box.childNodes.length} nodes`));
+    let after = "ok";
+    let afterLen = 0;
+    let afterGaps = 0;
+    try {
+      afterLen = JSON.stringify(c.describe()).length;
+      afterGaps = c.gaps().length;
+      c.stats();
+    } catch (e) {
+      after = `threw: ${(e as Error).message}`;
+    }
+    rows.push(check("describe(), gaps() and stats() after destroy() do not throw", "ok", after));
+    rows.push(verify("What they return after destroy() stays small", "describe() < 3000 chars, 0 gaps", `describe() ${afterLen} chars, ${afterGaps} gaps`, after === "ok" && afterLen > 0 && afterLen < 3000 && afterGaps === 0));
+
+    rows.push(info("role=status text (the describe() summary)", `${(status?.textContent ?? "").length} chars${status?.textContent ? "" : document.hidden ? " (not announced: tab hidden, clock paused)" : " (not announced yet)"}`));
+    rows.push(info("setHistory with 50,000 bars", `${setMs.toFixed(1)} ms`));
+    rows.push(info("pushTick after it (avg of 200)", `${tickUs.toFixed(1)} µs · ${Object.entries(kinds).map(([k, n]) => `${k}×${n}`).join(", ")}`));
+  } catch (e) {
+    rows.push(aborted(e));
+  } finally {
+    c?.destroy();
+    $("hyg-stage").replaceChildren();
+  }
+  table("hyg-table", rows);
+  summary("hyg-summary", rows, "· 500 and 50,000 bars");
+}
+
 // ---------------------------------------------------------------- wiring
 
+const TITLE = document.title;
 const buttons = [...document.querySelectorAll("button")];
 async function guard(fn: () => Promise<void>) {
   buttons.forEach((b) => (b.disabled = true));
@@ -420,11 +862,29 @@ async function guard(fn: () => Promise<void>) {
 $("run-life").addEventListener("click", () => guard(runLifecycle));
 $("run-script").addEventListener("click", () => guard(runScript));
 $("run-fps").addEventListener("click", () => guard(runFps));
+$("run-gest").addEventListener("click", () => guard(runGestures));
+$("run-hyg").addEventListener("click", () => guard(runHygiene));
 $("run-all").addEventListener("click", () =>
   guard(async () => {
-    await runLifecycle();
-    await runScript();
-    await runFps();
+    // Machine-readable verdict: the title starts with "PASS n/n" or "FAIL n/m" (passed/checked).
+    document.title = `RUNNING · ${TITLE}`;
+    totals.clear();
+    let crashed = false;
+    try {
+      await runLifecycle();
+      await runScript();
+      await runFps();
+      await runGestures();
+      await runHygiene();
+    } catch (e) {
+      crashed = true;
+      throw e;
+    } finally {
+      const all = [...totals.values()];
+      const pass = all.reduce((a, r) => a + r.pass, 0);
+      const fail = all.reduce((a, r) => a + r.fail, 0);
+      document.title = `${fail || crashed || !pass ? "FAIL" : "PASS"} ${pass}/${pass + fail}${crashed ? " (harness error)" : ""} · ${TITLE}`;
+    }
   }),
 );
 if (new URLSearchParams(location.search).has("run")) $("run-all").click();
