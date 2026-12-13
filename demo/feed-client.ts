@@ -57,6 +57,10 @@ export class FeedClient {
   /** serverClock - localClock, estimated from ping/pong (NTP style, half RTT). */
   clockOffsetMs = 0;
   ticksReceived = 0;
+  /** "sse" after the socket failed twice in a row: ticks come from /api/stream until /ws opens again. */
+  transport: "ws" | "sse" = "ws";
+  /** Close code of the last failed socket, for the status line. */
+  lastCode: number | null = null;
 
   private ws: WebSocket | null = null;
   private subs = new Set<string>();
@@ -69,6 +73,7 @@ export class FeedClient {
   private downSince = 0;
   private everOpened = false;
   private opts: Required<Omit<FeedClientOptions, "url">>;
+  private sources = new Map<string, EventSource>();
   private onOnline = () => this.state === "waiting" && this.reconnectNow();
 
   constructor(options: FeedClientOptions = {}) {
@@ -93,11 +98,14 @@ export class FeedClient {
   subscribe(symbol: string) {
     this.subs.add(symbol);
     this.send({ op: "sub", symbol });
+    if (this.transport === "sse") this.openStream(symbol);
   }
 
   unsubscribe(symbol: string) {
     this.subs.delete(symbol);
     this.send({ op: "unsub", symbol });
+    this.sources.get(symbol)?.close();
+    this.sources.delete(symbol);
   }
 
   /** Merge chaos settings; they apply to this connection only and survive reconnects. */
@@ -128,6 +136,7 @@ export class FeedClient {
     const ws = this.ws;
     this.ws = null;
     ws?.close(1000, "client closed");
+    this.stopStreams();
     this.emit("state", { state: "closed", attempt: this.attempt });
   }
 
@@ -138,6 +147,7 @@ export class FeedClient {
     ws.onopen = () => {
       if (this.ws !== ws) return;
       this.lastMessageAt = performance.now();
+      this.stopStreams();
       for (const symbol of this.subs) this.send({ op: "sub", symbol });
       if (Object.keys(this.chaos).length) this.send({ op: "chaos", ...this.chaos });
       this.setState("open");
@@ -189,6 +199,13 @@ export class FeedClient {
     const cap = Math.min(this.opts.maxDelayMs, this.opts.baseDelayMs * 2 ** this.attempt);
     const delay = Math.max(150, Math.random() * cap);
     this.attempt++;
+    this.lastCode = code;
+    // Two failures in a row: some proxies refuse WebSocket upgrades. Read the same ticks over plain
+    // HTTP meanwhile and keep retrying the socket in the background. Chaos needs the socket.
+    if (this.attempt >= 2 && this.transport === "ws" && code !== 4001) {
+      this.transport = "sse";
+      for (const symbol of this.subs) this.openStream(symbol);
+    }
     this.state = "waiting";
     this.emit("state", { state: "waiting", attempt: this.attempt, retryInMs: delay, code });
     this.retryTimer = setTimeout(() => this.open(), delay);
@@ -204,6 +221,49 @@ export class FeedClient {
       /* already closing */
     }
     this.down(ws, code);
+  }
+
+  private openStream(symbol: string) {
+    if (this.sources.has(symbol) || typeof EventSource === "undefined") return;
+    const es = new EventSource(`${location.origin}/api/stream?symbol=${encodeURIComponent(symbol)}`);
+    this.sources.set(symbol, es);
+    es.onopen = () => {
+      if (this.downSince) this.emit("open", { reconnect: true, downtimeMs: Date.now() - this.downSince });
+      this.downSince = 0;
+      this.emit("state", { state: this.state, attempt: this.attempt, code: this.lastCode ?? undefined });
+    };
+    es.onmessage = (ev) => {
+      try {
+        const m = JSON.parse(ev.data);
+        if (m.type !== "tick") return;
+        this.ticksReceived++;
+        this.emit("tick", m as FeedTick);
+      } catch {
+        /* keep-alive or partial */
+      }
+    };
+    es.addEventListener("source", (ev) => {
+      try {
+        const m = JSON.parse((ev as MessageEvent).data);
+        this.emit("source", { symbol: m.symbol, source: m.source });
+      } catch {
+        /* ignore */
+      }
+    });
+  }
+
+  private stopStreams() {
+    for (const es of this.sources.values()) es.close();
+    this.sources.clear();
+    if (this.transport === "sse") {
+      this.transport = "ws";
+      this.emit("state", { state: this.state, attempt: this.attempt });
+    }
+  }
+
+  /** SSE is carrying ticks while the socket is down. */
+  get streaming() {
+    return this.transport === "sse" && [...this.sources.values()].some((es) => es.readyState === EventSource.OPEN);
   }
 
   private ping() {

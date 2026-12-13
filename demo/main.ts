@@ -322,7 +322,7 @@ feed.on("open", ({ reconnect, downtimeMs }) => {
   void backfill("reconnect");
 });
 feed.on("state", ({ state, retryInMs, code, attempt }) => {
-  if (state === "waiting") log(`socket closed (${code}), retry #${attempt} in ${((retryInMs ?? 0) / 1000).toFixed(1)} s`, "warn");
+  if (state === "waiting") log(`socket closed (${code}), retry #${attempt} in ${((retryInMs ?? 0) / 1000).toFixed(1)} s${feed.transport === "sse" ? ", ticks over SSE meanwhile" : ""}`, "warn");
   renderConn();
 });
 feed.on("hello", (m) => {
@@ -488,9 +488,23 @@ const set = (id: string, v: string | number, bad = false) => {
   el.classList.toggle("bad", bad);
 };
 
+/** WebSocket close codes worth naming on the status line instead of only in the event log. */
+const CLOSE_REASONS: Record<number, string> = { 1006: "dropped by a proxy or the network", 1011: "server error", 1012: "server restarting", 4000: "silent socket", 4001: "closed on purpose" };
+
 function connLabel() {
   const st = feed.state;
-  return st === "waiting" ? `retry #${feed.attempt}` : st;
+  if (feed.streaming) return `over SSE · WS ${feed.lastCode ?? "down"}, retrying`;
+  return st === "waiting" ? `retry #${feed.attempt}${feed.lastCode ? ` · WS ${feed.lastCode}` : ""}` : st;
+}
+
+/** Tooltip for the status pill: why the socket is down and what the page does about it. */
+function connTitle() {
+  const code = feed.lastCode;
+  if (feed.state === "open" || code == null) return "";
+  const why = CLOSE_REASONS[code] ?? "closed";
+  return feed.streaming
+    ? `WebSocket ${code}: ${why}. Live ticks now arrive over Server-Sent Events (/api/stream); the socket keeps retrying. Break the feed needs the socket.`
+    : `WebSocket ${code}: ${why}. Retrying with backoff; after two failures the page switches to Server-Sent Events.`;
 }
 
 /** The footnote under the chart: one line, rebuilt only when its text changes. */
@@ -518,18 +532,19 @@ function renderConn() {
 function renderHealth() {
   const now = Date.now();
   while (tickTimes.length && tickTimes[0] < now - 60_000) tickTimes.shift();
-  const st = feed.state;
+  const st = feed.streaming ? "open" : feed.state;
   const age = lastTickAt ? (now - lastTickAt) / 1000 : null;
   const quiet = age != null && age > 5;
   const s = chart.stats();
   const open = s.gapsDetected - s.gapsFilled;
   document.body.classList.toggle("stale", st !== "open" || !lastTickAt || quiet);
   set("source", st !== "open" ? connLabel() : quiet ? "Paused" : !lastTickAt ? "Waiting for tick" :
-    feedSource === "twelvedata" ? "Twelve Data" : "Connected");
+    (feedSource === "twelvedata" ? "Twelve Data" : "Connected") + (feed.streaming ? " · SSE" : ""));
+  $("source").title = connTitle();
 
   const parts: [string, boolean?][] = [
     [`Feed ${connLabel()}`, st !== "open"],
-    [`${feed.rttMs == null ? "Waiting for RTT" : `${Math.round(feed.rttMs)} ms RTT`}`],
+    [feed.streaming ? "RTT n/a over SSE" : feed.rttMs == null ? "Waiting for RTT" : `${Math.round(feed.rttMs)} ms RTT`],
     [`${num(s.applied)} applied`],
     [`${num(s.duplicates)} duplicates`],
     [`${num(s.late)} late`],
