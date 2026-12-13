@@ -74,6 +74,7 @@ async function loadSymbol(next: string) {
   if (symbol !== next) feed.unsubscribe(symbol);
   symbol = next;
   const gen = ++generation;
+  heldGaps.clear();
   buffer = [];
   lastBarTime = 0;
   olderExhausted = olderLoading = false;
@@ -103,6 +104,7 @@ async function loadSymbol(next: string) {
       olderExhausted = !h.more;
       dayOpen = h.bars.find((b) => b.time >= Date.now() / 1000 - 86400)?.open ?? null;
       lastPrice = h.bars.at(-1)?.close ?? null;
+      renderQuote(); // the header shows the last close until the first tick arrives
       flushBuffer();
       $("overlay").hidden = true;
       log(`${symbol}: ${h.bars.length} bars of history`, "ok");
@@ -138,6 +140,8 @@ async function backfill(reason: string) {
   }
 }
 
+/** Gaps whose backfill is scheduled but has not run yet. */
+const heldGaps = new Set<Gap>();
 async function fillGap(g: Gap) {
   const key = `${symbol}:${g.from}`;
   if (gapRequests.has(key)) return; // asked once already; history may truly have no bars there
@@ -218,7 +222,9 @@ async function confirmClosedBars() {
     const h = await fetchHistory({ start_date: confirmedThrough + BASE, outputsize: 500 });
     if (gen !== generation) return;
     const through = h.reconciledThrough ?? 0;
-    const final = closedOnly(h.bars).filter((b) => b.time <= through);
+    // Bars inside a gap that is waiting for its own backfill are left to that backfill.
+    const held = (t: number) => [...heldGaps].some((g) => t >= g.from && t <= g.to);
+    const final = closedOnly(h.bars).filter((b) => b.time <= through && !held(b.time));
     if (final.length) {
       chart.mergeHistory(final);
       confirmedThrough = Math.max(confirmedThrough, final.at(-1)!.time);
@@ -299,10 +305,15 @@ feed.on("error", ({ message }) => log(`server: ${message}`, "warn"));
 // on screen long enough to be seen before history fills it.
 // ?gapfill=<seconds> changes the wait (a long one keeps a gap on screen for a walkthrough).
 const GAP_FILL_DELAY_MS = Math.max(0, Number(params.get("gapfill") ?? 4) || 0) * 1000;
+if (params.has("gapfill")) $("gap-wait").textContent = `${GAP_FILL_DELAY_MS / 1000} seconds`;
 chart.on("gap", (g) => {
   const gen = generation;
   log(`gap: ${g.bars} missing bar(s) from ${fmtTime(g.from)}; asking history in ${GAP_FILL_DELAY_MS / 1000} s`, "warn");
-  setTimeout(() => gen === generation && void fillGap(g), GAP_FILL_DELAY_MS);
+  heldGaps.add(g);
+  setTimeout(() => {
+    heldGaps.delete(g);
+    if (gen === generation) void fillGap(g);
+  }, GAP_FILL_DELAY_MS);
 });
 chart.on("needHistory", ({ before }) => void loadOlder(before));
 chart.on("timeframe", ({ seconds }) => {

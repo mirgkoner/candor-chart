@@ -174,7 +174,7 @@
         <button id="blackout" title="Drop every tick until the next whole minute has passed">Skip a minute</button>
         <button id="kill" title="Close this tab's socket once">Kill socket</button>
       </div>
-      <p>Skip a minute keeps the socket open and sends nothing until a whole minute has passed. The chart hatches the missing bar as a gap. This page waits four seconds before it asks history to fill it, so you can see it.</p>
+      <p>Skip a minute keeps the socket open and sends nothing until a whole minute has passed. The chart hatches the missing bar as a gap. This page waits <span id="gap-wait">four seconds</span> before it asks history to fill it, so you can see it.</p>
       <table>
         <thead><tr><th scope="col">Server did</th><td></td></tr></thead>
         <tbody>
