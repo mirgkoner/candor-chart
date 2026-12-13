@@ -62,7 +62,7 @@ function summary(id: string, rows: Row[], extra = "") {
   const tp = all.reduce((a, r) => a + r.pass, 0);
   const tf = all.reduce((a, r) => a + r.fail, 0);
   const tv = tf ? "FAIL" : tp ? "PASS" : "INFO";
-  fill($("total-row"), tp + tf ? tv : "not measured", tv, tp, tf, `${all.length} of ${document.querySelectorAll("#totals tbody tr").length} sections run`);
+  fill($("total-row"), tp + tf ? tv : "not measured", tv, tp, tf, `${all.filter((r) => r.pass + r.fail).length} of ${document.querySelectorAll("#totals tbody tr").length} sections measured`);
 }
 const totals = new Map<string, { pass: number; fail: number }>();
 

@@ -99,7 +99,7 @@ async function loadSymbol(next: string) {
       confirmedThrough = Math.min(through, h.bars.at(-1)?.time ?? 0);
       loadedBars = h.bars.length;
       noteBars(h.bars);
-      scheduleConfirm(CONFIRM_DELAY_MS);
+      scheduleConfirm(untilNextConfirm());
       olderExhausted = !h.more;
       dayOpen = h.bars.find((b) => b.time >= Date.now() / 1000 - 86400)?.open ?? null;
       lastPrice = h.bars.at(-1)?.close ?? null;
@@ -151,7 +151,7 @@ async function fillGap(g: Gap) {
     chart.mergeHistory(closedOnly(h.bars));
     backfilledBars += h.bars.length;
     const left = chart.gaps().filter((x) => x.from <= g.to && x.to >= g.from).length;
-    log(left ? `gap at ${fmtTime(g.from)}: no bars upstream either (market had no trades)` : `gap at ${fmtTime(g.from)} filled from history`, left ? "warn" : "ok");
+    log(left ? `gap at ${fmtTime(g.from)}: history has no bar there yet, so it stays marked; the next confirmation fills it if the bar exists` : `gap at ${fmtTime(g.from)} filled from history`, left ? "warn" : "ok");
   } catch (e) {
     gapRequests.delete(key);
     log(`gap fill failed: ${(e as Error).message}`, "warn");
@@ -200,6 +200,11 @@ function closedOnly(bars: readonly Bar[]) {
 
 // A bar built from ticks is "what this tab's stream saw". It becomes confirmed when the server
 // has reconciled that minute with Twelve Data's REST history and we merge that bar in.
+/** Time left until the relay's next reconciliation has landed (45 s into the wall-clock minute). */
+function untilNextConfirm(): number {
+  const intoMinute = Date.now() % 60_000;
+  return (CONFIRM_DELAY_MS - intoMinute + 60_000) % 60_000 || 60_000;
+}
 function scheduleConfirm(ms: number) {
   clearTimeout(confirmTimer);
   confirmTimer = window.setTimeout(() => void confirmClosedBars(), ms);

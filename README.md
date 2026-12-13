@@ -1,7 +1,7 @@
 # Tape
 
 A real-time candlestick chart written from scratch for the Twelve Data hackathon (13 Dec 2026).
-TypeScript, Canvas 2D, no runtime dependencies, no framework. 15.2 KB minified and gzipped (15,557 bytes).
+TypeScript, Canvas 2D, no runtime dependencies, no framework. 15.2 KB minified and gzipped (15,580 bytes).
 
 **Live demo:** https://tape-chart-15912.azurewebsites.net
 

@@ -241,7 +241,9 @@ export function createChart(container: HTMLElement, options: ChartOptions): Char
   let announced = "";
   function announce(): void {
     const bars = engine.bars();
-    const key = `${bars[bars.length - 1]?.time}|${engine.isStale()}|${engine.getTimeframe()}`;
+    const st = engine.stats();
+    // Also when a gap opens or closes: "1 bar missing" must not outlive the backfill.
+    const key = `${bars[bars.length - 1]?.time}|${engine.isStale()}|${engine.getTimeframe()}|${st.gapsDetected - st.gapsFilled}`;
     if (key === announced) return;
     announced = key;
     liveRegion.textContent = engine.describe().summary;
