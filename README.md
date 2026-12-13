@@ -121,7 +121,7 @@ has arrived for five seconds the last price turns grey and the chart says "no da
 dead feed does not look like a quiet market. The counters behind all this are in `integrity()`.
 
 In the demo, "Skip a minute" produces a gap, and you can watch it get hatched and then filled from
-history. Stream-built bars are confirmed about a minute after they close, when the server has
+history. Stream-built bars are confirmed about 45 seconds after they close, when the server has
 reconciled them with Twelve Data's REST history.
 
 **2. A measurement that stays.** Click a candle to pin an anchor. From there to the live bar, or to
