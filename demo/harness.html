@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>TDChart · test harness</title>
+<title>Tape · test harness</title>
 <style>
   :root { --bg: #0e1117; --panel: #131821; --line: #1f2632; --text: #c9d1d9; --muted: #6e7681; --pass: #26a69a; --fail: #ef5350; --accent: #58a6ff; }
   * { box-sizing: border-box; }
@@ -29,7 +29,7 @@
 <body>
 <main>
   <header>
-    <h1>TDChart test harness</h1>
+    <h1>Tape test harness</h1>
     <p>Uses only the public API (<code>createChart</code>, <code>pushTick</code>, <code>destroy</code>, <code>debug</code>), the same
       calls a host app would make. Plus an independent audit that wraps <code>addEventListener</code>, timers,
       <code>requestAnimationFrame</code> and <code>ResizeObserver</code> while the test runs, so the chart's self-report is not taken on trust.

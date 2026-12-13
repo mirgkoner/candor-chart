@@ -471,13 +471,30 @@ export class ChartEngine implements Engine {
     const last = bars[to];
     const newest = bars[bars.length - 1];
     const gapsVisible = first && last ? this.base.gaps().filter((g) => g.to >= first.time && g.from <= last.time + this.tf) : [];
+    const anchor = this.anchor === null ? null : this.measureFrom(bars.length - 1);
+    const stale = this.isStale();
+    // One plain sentence per fact, for screen readers and language models.
+    const text: string[] = [];
+    if (first && last && newest) {
+      const d = this.decimals(newest.close);
+      const pct = ((last.close - first.open) / first.open) * 100;
+      const missing = gapsVisible.reduce((n, g) => n + g.bars, 0);
+      text.push(`${intervalLabel(this.tf)} candles, ${to - from + 1} visible, from ${fullTime(first.time, this.tf)} to ${fullTime(last.time, this.tf)} UTC.`);
+      text.push(`Visible range ${formatPrice(lo, d)} to ${formatPrice(hi, d)}, ${pct >= 0 ? "up" : "down"} ${Math.abs(pct).toFixed(2)}% across the window.`);
+      text.push(`Last price ${formatPrice(newest.close, d)}${newest.confirmed ? "" : ", bar still forming"}.`);
+      if (missing) text.push(`${missing} bar${missing > 1 ? "s" : ""} missing in ${gapsVisible.length} gap${gapsVisible.length > 1 ? "s" : ""}.`);
+      if (provisional > 1) text.push(`${provisional} visible bars are built from the live stream and not yet confirmed by history.`);
+      if (stale) text.push(`The feed is stale: no update for ${Math.floor(this.now - this.lastLiveAt)} seconds.`);
+      if (anchor) text.push(`Since the anchor at ${fullTime(anchor.fromTime, this.tf)}: ${anchor.changePct >= 0 ? "+" : ""}${anchor.changePct.toFixed(2)}%, best ${anchor.maxUpPct.toFixed(2)}%, worst ${anchor.maxDownPct.toFixed(2)}%.`);
+    } else text.push("No data loaded.");
     return {
+      summary: text.join(" "),
       timeframe: this.tf,
       followingLive: ts.isFollowingLive(this.view, this.plotW(), bars.length),
       visible: first && last ? { from: first.time, to: last.time, bars: to - from + 1, high: hi, low: lo, changePct: ((last.close - first.open) / first.open) * 100, provisionalBars: provisional, gaps: gapsVisible } : null,
       last: newest ? { time: newest.time, close: newest.close, confirmed: newest.confirmed } : null,
-      feed: { stale: this.isStale(), secondsSinceUpdate: this.lastLiveAt ? Math.max(0, this.now - this.lastLiveAt) : null, ...this.base.stats },
-      anchor: this.anchor === null ? null : this.measureFrom(bars.length - 1),
+      feed: { stale, secondsSinceUpdate: this.lastLiveAt ? Math.max(0, this.now - this.lastLiveAt) : null, ...this.base.stats },
+      anchor,
       newBarsWhileAway: this.newBarsWhileAway,
     };
   }
@@ -650,7 +667,7 @@ export class ChartEngine implements Engine {
     if (last) {
       const y = ctx.y(last.close);
       const col = stale ? th.textMuted : last.close >= last.open ? th.up : th.down;
-      const yy = Math.max(8, Math.min(ph - 8, y));
+      const yy = Math.max(11, Math.min(ph - 11, y));
       if (y >= 0 && y <= ph) main.push({ t: "segments", stroke: col, width: 1, dash: [2, 3], data: [0, Math.round(y), w, Math.round(y)] });
       const arrow = y < 0 ? "▲ " : y > ph ? "▼ " : "";
       main.push({ t: "text", x: w + 4, y: yy, text: arrow + formatPrice(last.close, ctx.decimals), color: th.onAccent, size: fs, weight: 600, align: "left", baseline: "middle", bg: col, pad: 4 });
@@ -659,11 +676,11 @@ export class ChartEngine implements Engine {
     }
     if (stale) {
       const secs = Math.floor(this.now - this.lastLiveAt);
-      main.push({ t: "text", x: w - 8, y: LEGEND_H + 12, text: `● no data for ${secs}s`, color: th.warn, size: fs, weight: 600, align: "right", baseline: "middle", bg: th.background, pad: 4 });
+      main.push({ t: "text", x: w - 8, y: LEGEND_H + 12, text: `no data for ${secs}s`, color: th.warn, size: fs, weight: 600, align: "right", baseline: "middle", bg: th.background, pad: 4 });
     }
     this.pill = null;
     if (this.newBarsWhileAway > 0 && !ts.isFollowingLive(this.view, w, bars.length)) {
-      const text = `${this.newBarsWhileAway} new bar${this.newBarsWhileAway > 1 ? "s" : ""} — back to live ▸`;
+      const text = `${this.newBarsWhileAway} new bar${this.newBarsWhileAway > 1 ? "s" : ""} · back to live`;
       const tw = this.measure(text, fs, 600) + 20;
       this.pill = { x: w - tw - 10, y: ph - 34, w: tw, h: 24 };
       main.push({ t: "rect", ...this.pill, fill: th.accent, radius: 12 });
@@ -672,7 +689,7 @@ export class ChartEngine implements Engine {
 
     // Legend: symbol-agnostic; the host shows the symbol. Timeframe + OHLC of hovered or last bar.
     main.push({ t: "text", x: 8, y: 11, text: intervalLabel(this.tf), color: th.text, size: fs + 1, weight: 600, align: "left", baseline: "middle" });
-    if (this.manualRange) main.push({ t: "text", x: w - 8, y: 11, text: "manual scale · double-click axis for auto", color: th.textMuted, size: fs, align: "right", baseline: "middle" });
+    if (this.manualRange) main.push({ t: "text", x: w - 8, y: 11, text: "manual scale · double-click the price axis for auto", color: th.textMuted, size: fs, align: "right", baseline: "middle" });
 
     this.dirtyMain = false;
     return { main, overlay: this.renderOverlay(ctx) };
@@ -718,6 +735,7 @@ export class ChartEngine implements Engine {
     const wicks: number[][] = [[], [], [], []];
     // Rising candles are hollow: the body is repainted with the background, 1px inset.
     const hollow: number[] = [];
+    const partial: number[] = [];
     for (let i = from; i <= to; i++) {
       const b = bars[i];
       const k = (b.close >= b.open ? 0 : 1) + (b.confirmed ? 0 : 2);
@@ -729,7 +747,8 @@ export class ChartEngine implements Engine {
       if (ctx.spacing >= 3) wicks[k].push(x, Math.round(ctx.y(b.high)), x, Math.round(ctx.y(b.low)));
       bodies[k].push(x - (bw >> 1), top, bw, ctx.spacing >= 3 ? h : Math.max(1, Math.round(ctx.y(b.low) - ctx.y(b.high))));
       if (th.hollowUp && b.close >= b.open && bw >= 3 && h >= 3) hollow.push(x - (bw >> 1) + 1, top + 1, bw - 2, h - 2);
-      if (b.coverage < 1) out.push({ t: "text", x, y: ctx.y(b.high) - 4, text: "◌", color: th.warn, size: th.fontSize, align: "center", baseline: "bottom" });
+      // A bucket built from fewer base bars than it should hold: flag it, the candle is partial.
+      if (b.coverage < 1) partial.push(x - 3, Math.round(ctx.y(b.high)) - 5, x + 3, Math.round(ctx.y(b.high)) - 5);
     }
     const cols = [th.up, th.down, th.up + alpha, th.down + alpha];
     for (let k = 0; k < 4; k++) {
@@ -737,6 +756,7 @@ export class ChartEngine implements Engine {
       if (bodies[k].length) out.push({ t: "rects", fill: cols[k], data: bodies[k] });
     }
     if (hollow.length) out.push({ t: "rects", fill: th.background, data: hollow });
+    if (partial.length) out.push({ t: "segments", stroke: th.warn, width: 2, data: partial });
   }
 
   renderOverlay(ctxIn?: OverlayContext): Prim[] {
@@ -806,7 +826,7 @@ export class ChartEngine implements Engine {
     out.push({ t: "segments", stroke: th.accent, width: 1, data: [Math.round(xa) + 0.5, 0, Math.round(xa) + 0.5, ph] });
     out.push({ t: "segments", stroke: th.accent, width: 1, dash: [6, 4], data: [0, Math.round(ya) + 0.5, w, Math.round(ya) + 0.5] });
     out.push({ t: "polyline", stroke: col, width: 1.5, data: [xa, ya, xb, yb] });
-    out.push({ t: "text", x: xa + 4, y: ph - 8, text: "⚓ anchor", color: th.accent, size: fs - 1, align: "left", baseline: "bottom", bg: th.background, pad: 2 });
+    out.push({ t: "text", x: xa + 4, y: ph - 8, text: `anchor ${fullTime(m.fromTime, this.tf)}`, color: th.accent, size: fs - 1, align: "left", baseline: "bottom", bg: th.background, pad: 2 });
     const sign = (v: number) => (v >= 0 ? "+" : "") + v.toFixed(2) + "%";
     const dur = m.seconds >= 86400 ? `${(m.seconds / 86400).toFixed(1)}d` : m.seconds >= 3600 ? `${(m.seconds / 3600).toFixed(1)}h` : `${Math.round(m.seconds / 60)}m`;
     const lines = [
@@ -823,7 +843,8 @@ export class ChartEngine implements Engine {
     lines.forEach((l, i) => out.push({ t: "text", x: bx + 8, y: by + 6 + i * (fs + 6), text: l, color: i === 0 ? col : th.text, size: fs, weight: i === 0 ? 700 : 400, align: "left", baseline: "top" }));
     // % from anchor on the price axis at the pointer / target level.
     out.push({ t: "unclip" });
-    out.push({ t: "text", x: w + 4, y: Math.max(8, Math.min(ph - 8, yb)), text: sign(m.changePct), color: th.onAccent, size: fs, align: "left", baseline: "middle", bg: col, pad: 4 });
+    // Only when the target level is on screen: at the edges the last-price label lives there.
+    if (yb > 24 && yb < ph - 24) out.push({ t: "text", x: w + 4, y: yb + fs + 9, text: sign(m.changePct), color: th.onAccent, size: fs, align: "left", baseline: "middle", bg: col, pad: 4 });
   }
 
   // ---------------------------------------------------------------- events

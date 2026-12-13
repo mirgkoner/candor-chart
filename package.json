@@ -1,5 +1,5 @@
 {
-  "name": "twelvedata-hackathon",
+  "name": "tape-chart",
   "private": true,
   "type": "module",
   "scripts": {
@@ -24,5 +24,8 @@
     "@types/ws": "^8.18.2",
     "esbuild": "^0.28.2",
     "typescript": "^7.0.2"
-  }
+  },
+  "version": "0.1.0",
+  "description": "A lean, framework-agnostic real-time candlestick chart. No dependencies.",
+  "license": "MIT"
 }

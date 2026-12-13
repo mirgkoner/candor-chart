@@ -11,6 +11,13 @@ import { createMeasureText, paint } from "../render/canvas.js";
 export type ChartOptions = Omit<EngineOptions, "measureText"> & {
   /** Follow the container's size with a ResizeObserver. Default true. Set false and call resize(). */
   autoSize?: boolean;
+  /**
+   * Who gets a vertical swipe on touch screens.
+   * "chart" (default): the chart handles every gesture. Right for a full-screen chart.
+   * "page": vertical swipes scroll the page, horizontal ones pan the chart. Right for a chart
+   * embedded in an article, where a chart that swallows the scroll traps the reader.
+   */
+  touchScroll?: "chart" | "page";
 };
 
 /** Live resources held by a chart. Every field is 0 after destroy(). */
@@ -87,7 +94,7 @@ interface TrackedPointer {
 }
 
 export function createChart(container: HTMLElement, options: ChartOptions): Chart {
-  const { autoSize = true, ...engineOpts } = options;
+  const { autoSize = true, touchScroll = "chart", ...engineOpts } = options;
   // `let` only so destroy() can drop the reference: a host that keeps the Chart object around
   // after destroy() must not keep the bar series alive through it.
   let engine = new ChartEngine({ ...engineOpts, measureText: createMeasureText() });
@@ -101,13 +108,19 @@ export function createChart(container: HTMLElement, options: ChartOptions): Char
   const wrapper = document.createElement("div");
   wrapper.tabIndex = 0;
   wrapper.setAttribute("role", "application");
-  wrapper.setAttribute("aria-label", "Price chart. Arrow keys pan, plus and minus zoom.");
+  wrapper.setAttribute("aria-label", "Price chart. Arrow keys pan, plus and minus zoom, End returns to live.");
+  // A canvas is opaque to assistive tech. This visually hidden live region carries the same
+  // summary `describe()` returns, refreshed when the visible bar closes, not on every tick.
+  const liveRegion = document.createElement("div");
+  liveRegion.setAttribute("role", "status");
+  liveRegion.setAttribute("aria-live", "polite");
+  setStyle(liveRegion, { position: "absolute", width: "1px", height: "1px", overflow: "hidden", clipPath: "inset(50%)", whiteSpace: "nowrap" });
   setStyle(wrapper, {
     position: "relative",
     width: "100%",
     height: "100%",
     overflow: "hidden",
-    touchAction: "none",
+    touchAction: touchScroll === "page" ? "pan-y" : "none",
     userSelect: "none",
     webkitUserSelect: "none",
     webkitTapHighlightColor: "transparent",
@@ -117,7 +130,7 @@ export function createChart(container: HTMLElement, options: ChartOptions): Char
   const mainCanvas = makeCanvas();
   const overlayCanvas = makeCanvas();
   overlayCanvas.style.pointerEvents = "none";
-  wrapper.append(mainCanvas, overlayCanvas);
+  wrapper.append(mainCanvas, overlayCanvas, liveRegion);
   container.appendChild(wrapper);
   const mainCtx = mainCanvas.getContext("2d")!;
   const overlayCtx = overlayCanvas.getContext("2d")!;
@@ -213,6 +226,16 @@ export function createChart(container: HTMLElement, options: ChartOptions): Char
   // once a second for time-driven visuals. Paused while the tab is hidden: nothing is visible
   // and background tabs would throttle the interval anyway.
   const tellTime = () => engine.setNow(Date.now() / 1000);
+  // Screen readers get a new summary when the newest bar changes or the feed goes stale or
+  // recovers: often enough to be useful, rarely enough not to be noise.
+  let announced = "";
+  function announce(): void {
+    const d = engine.describe();
+    const key = `${d.last?.time}|${d.feed.stale}|${d.timeframe}`;
+    if (key === announced) return;
+    announced = key;
+    liveRegion.textContent = d.summary;
+  }
   function startClock(): void {
     if (clock || destroyed) return;
     tellTime();
@@ -220,6 +243,7 @@ export function createChart(container: HTMLElement, options: ChartOptions): Char
     clock = setInterval(() => {
       tellTime();
       schedule();
+      announce();
     }, CLOCK_MS);
   }
   function stopClock(): void {

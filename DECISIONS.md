@@ -102,7 +102,7 @@ From comparing TradingView / Lightweight Charts, Highcharts Stock, amCharts 5, E
 
 ## 6. Data hygiene and what can't be protected
 
-- Bars live in the engine's private `Series` inside the `createChart` closure: not in `window`, not in `data-*` attributes, not in DOM nodes. The IIFE build exposes exactly one global, `TDChart.createChart`.
+- Bars live in the engine's private `Series` inside the `createChart` closure: not in `window`, not in `data-*` attributes, not in DOM nodes. The IIFE build exposes exactly one global, `Tape.createChart`.
 - Rendering touches only the visible range (`visibleRange()`), plus labels. Offscreen bars cost nothing per frame.
 - `destroy()` cancels the rAF, the clock interval and the long-press timer, removes every listener, disconnects the ResizeObserver and DPR media query, shrinks the canvases to 0×0 (iOS caps total canvas memory), removes the DOM and drops the engine and its data. It returns a resource report (`{listeners, observers, rafs, timers, canvases}`, all 0) that the harness checks after creating and destroying charts in a loop. After `destroy()` every method is a safe no-op, because WebSocket callbacks firing after unmount are normal.
 - **Honest limit:** anything sent to a browser can be read by its user. DevTools, a proxy or a canvas readback will get the data out. Client-side obfuscation would be theatre, so I didn't build any. Real protection is on the server: send only the window and resolution the view needs, authenticate, rate-limit. The library's job is not to make leaks easy: no globals, no data in the DOM, nothing kept after destroy.
