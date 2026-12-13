@@ -2,7 +2,7 @@
 // No DOM, no timers, no globals; the platform layer decides when to call render().
 // What a frame looks like lives in draw.ts and draw-overlay.ts; this file decides what to show.
 
-import type { ChartEvents, CrosshairInfo, Engine, EngineOptions, Listener, Measurement, Theme, ThemeInput } from "./api.js";
+import type { ChartEvents, CrosshairInfo, Description, Engine, EngineOptions, Listener, Measurement, Theme, ThemeInput } from "./api.js";
 import type { Bar, FeedStats, Gap, Tick, UpdateResult } from "./types.js";
 import type { MeasureText, Prim, Scene } from "./scene.js";
 import { Series, align } from "./series.js";
@@ -115,7 +115,7 @@ export class ChartEngine implements Engine {
   }
 
   /** Live data was flowing and has stopped for longer than `staleAfter`. */
-  isStale() {
+  isStale(): boolean {
     return this.lastLiveAt > 0 && this.now - this.lastLiveAt > this.staleAfter;
   }
 
@@ -485,7 +485,7 @@ export class ChartEngine implements Engine {
    * A structured summary of what the chart shows right now: for test harnesses (assert without
    * reading pixels), screen readers and AI agents. Only the visible window, never the raw series.
    */
-  describe() {
+  describe(): Description {
     const bars = this.bars();
     const { from, to } = ts.visibleRange(this.view, this.plotW(), bars.length);
     let hi = -Infinity;

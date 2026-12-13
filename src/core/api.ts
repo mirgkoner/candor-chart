@@ -3,6 +3,8 @@
 
 import type { Bar, FeedStats, Gap, Tick, UpdateResult } from "./types.js";
 import type { MeasureText, Scene, Prim } from "./scene.js";
+import type { AggregatedBar } from "./aggregate.js";
+import type { Overlay } from "./overlay.js";
 
 export interface Theme {
   background: string;
@@ -71,6 +73,28 @@ export interface Measurement {
   maxDownPct: number;
 }
 
+/** What describe() returns: the visible window in numbers and in one paragraph of plain text. */
+export interface Description {
+  /** One sentence per fact, for screen readers, logs and language models. */
+  summary: string;
+  timeframe: number;
+  followingLive: boolean;
+  visible: {
+    from: number;
+    to: number;
+    bars: number;
+    high: number;
+    low: number;
+    changePct: number;
+    provisionalBars: number;
+    gaps: Gap[];
+  } | null;
+  last: { time: number; close: number; confirmed: boolean } | null;
+  feed: FeedStats & { stale: boolean; secondsSinceUpdate: number | null };
+  anchor: Measurement | null;
+  newBarsWhileAway: number;
+}
+
 export interface ChartEvents {
   /** Every applied or rejected live update. Rejections carry a reason; nothing is dropped silently. */
   update: UpdateResult;
@@ -120,6 +144,14 @@ export interface Engine extends GestureInput {
   stats(): FeedStats;
   gaps(): Gap[];
   /** True when something changed since the last render. */
+  /** Bars at the current timeframe. Read-only: the platform layer never edits them. */
+  bars(): readonly AggregatedBar[];
+  isStale(): boolean;
+  getTheme(): Theme;
+  describe(): Description;
+  /** Adds a drawing hook; returns its remover. */
+  addOverlay(overlay: Overlay): () => void;
+  on<K extends keyof ChartEvents>(event: K, cb: Listener<ChartEvents[K]>): () => void;
   needsRender(): { main: boolean; overlay: boolean };
   render(): Scene;
   renderOverlay(): Prim[];

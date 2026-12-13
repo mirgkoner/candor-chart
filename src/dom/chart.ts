@@ -3,7 +3,7 @@
 // src/render); the engine only receives sizes, gestures and the current time, and hands back
 // a display list.
 
-import type { ChartEvents, EngineOptions, Listener, ThemeInput } from "../core/api.js";
+import type { ChartEvents, Description, EngineOptions, Listener, ThemeInput } from "../core/api.js";
 import { ChartEngine, resolveTheme } from "../core/engine.js";
 import type { Overlay } from "../core/overlay.js";
 import type { Bar, FeedStats, Gap, Tick, UpdateResult } from "../core/types.js";
@@ -46,7 +46,7 @@ export interface ChartDebug {
 }
 
 export type Integrity = FeedStats & { gaps: Gap[] };
-export type Description = ReturnType<ChartEngine["describe"]>;
+export type { Description };
 
 export interface Chart {
   setHistory(bars: readonly Bar[]): void;
