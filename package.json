@@ -6,8 +6,9 @@
     "dev": "node scripts/dev.mjs",
     "build": "node scripts/build.mjs",
     "start": "tsx server/index.ts",
-    "test": "node --import tsx --test test/*.test.ts",
-    "typecheck": "tsc --noEmit"
+    "test": "tsc -p tsconfig.core.json && node --import tsx --test test/*.test.ts",
+    "typecheck": "tsc --noEmit",
+    "typecheck:core": "tsc -p tsconfig.core.json"
   },
   "dependencies": {
     "@fastify/cors": "^11.4.3",

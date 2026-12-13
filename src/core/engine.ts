@@ -67,6 +67,7 @@ export class ChartEngine implements Engine {
   private pill: { x: number; y: number; w: number; h: number } | null = null;
   /** Measurement anchor: bar open time at the current base data, or null. */
   private anchor: number | null = null;
+  private anchorBeforeTaps: (number | null)[] = [];
   readonly staleAfter: number;
   private listeners = new Map<keyof ChartEvents, Set<Listener<never>>>();
   private destroyed = false;
@@ -337,8 +338,17 @@ export class ChartEngine implements Engine {
   doubleClick(x: number, y: number) {
     const r = this.region(x, y);
     if (r === "price") this.manualRange = null;
-    else if (this.anchor !== null) this.anchor = null;
-    else this.scrollToLive();
+    else {
+      // The platform reports both clicks of a double-click as taps first. Undo what those taps
+      // did to the anchor, then: clear an existing anchor, or jump back to live.
+      const before = this.anchorBeforeTaps.length >= 2 ? this.anchorBeforeTaps[this.anchorBeforeTaps.length - 2] : this.anchor;
+      this.anchorBeforeTaps = [];
+      if (before !== null) this.anchor = null;
+      else {
+        this.anchor = null;
+        this.scrollToLive();
+      }
+    }
     this.invalidate();
   }
 
@@ -350,6 +360,7 @@ export class ChartEngine implements Engine {
     const bars = this.bars();
     const i = Math.round(ts.xToIndex(x, this.view, this.plotW()));
     if (i < 0 || i >= bars.length) return;
+    this.anchorBeforeTaps = [...this.anchorBeforeTaps.slice(-1), this.anchor];
     this.setAnchor(bars[i].time);
   }
 
