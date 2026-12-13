@@ -1,4 +1,4 @@
-# Tape
+# Candor
 
 A real-time candlestick chart written from scratch for the Twelve Data hackathon (13 Dec 2026).
 TypeScript, Canvas 2D, no runtime dependencies, no framework. 15.4 KB minified and gzipped (15,776 bytes).
@@ -18,7 +18,7 @@ client; it is not part of the library.
 ## Use it
 
 ```ts
-import { createChart } from "./dist/lib/tape.esm.js";
+import { createChart } from "./dist/lib/candor.esm.js";
 
 const chart = createChart(document.getElementById("chart")!, {
   interval: 60,                         // base interval of the data you push, in seconds
@@ -43,9 +43,9 @@ const left = chart.destroy();           // { listeners: 0, observers: 0, rafs: 0
 Without a bundler:
 
 ```html
-<script src="/dist/lib/tape.iife.js"></script>
+<script src="/dist/lib/candor.iife.js"></script>
 <script>
-  const chart = Tape.createChart(document.getElementById("chart"), { interval: 60 });
+  const chart = Candor.createChart(document.getElementById("chart"), { interval: 60 });
 </script>
 ```
 
@@ -158,7 +158,7 @@ their own `safeUpdate` wrapper. Duplicate timestamps fail an assertion in `setDa
 offer a `historicalUpdate` flag, so this is awkward rather than impossible. TradingView's Charting
 Library documents the same failures as
 [common datafeed issues](https://www.tradingview.com/charting-library-docs/latest/connecting_data/Datafeed-Issues/).
-Tape accepts out-of-order, duplicate and replayed updates without the caller sorting anything.
+Candor accepts out-of-order, duplicate and replayed updates without the caller sorting anything.
 
 **Gaps are either hidden or indistinguishable.** In
 [#1426](https://github.com/tradingview/lightweight-charts/issues/1426) a user disconnects,
@@ -231,7 +231,7 @@ timeframe is aggregated from 1-minute bars in the browser.
 
 **Size**, minified and gzipped, from the bundlephobia API on the same date: uPlot 1.6.32 is 21.9 KB,
 Lightweight Charts 5.4.0 is 62.4 KB, Highcharts 13.1.1 core is 101.9 KB, amCharts 5.25.1 core is
-132.0 KB, ECharts 6.1.0 is 368.0 KB. Tape is 15.4 KB, and does far less than any of them.
+132.0 KB, ECharts 6.1.0 is 368.0 KB. Candor is 15.4 KB, and does far less than any of them.
 
 ## Architecture
 
@@ -266,7 +266,7 @@ Short of a port, the chart runs today inside a WebView: `embed.html` is that cas
 ## Data hygiene
 
 - Bars live in a private store inside the `createChart` closure. Nothing goes on `window`, in
-  `data-*` attributes or in DOM text. The script build exposes one global, `Tape.createChart`.
+  `data-*` attributes or in DOM text. The script build exposes one global, `Candor.createChart`.
 - Each frame touches only the visible bars. `describe()` and the `crosshair` event return the
   visible window or a single bar, never the series.
 - The demo loads 1,500 one-minute bars and pages further back only when the view needs them.

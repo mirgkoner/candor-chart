@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Tape · vanilla JS</title>
+<title>Candor · vanilla JS</title>
 <style>
   :root { --bg: #f6f3ea; --ink: #1c1b18; --muted: #6b6558; --rule: #d9d2bf; --accent: #1d3fbf; color-scheme: light; }
   :root[data-theme="ink"] { --bg: #14130f; --ink: #ebe6d8; --muted: #a39d8d; --rule: #37342c; --accent: #9db2ff; color-scheme: dark; }
@@ -21,18 +21,18 @@
 </style>
 </head>
 <body>
-<p><span><b>Tape</b>, vanilla JS. One <code>&lt;script&gt;</code> tag, no build step, about 15 lines.</span>
+<p><span><b>Candor</b>, vanilla JS. One <code>&lt;script&gt;</code> tag, no build step, about 15 lines.</span>
   <a href="?theme=paper">paper</a><a href="?theme=ink">ink</a><a href="/" id="back">Live demo</a></p>
 <div id="chart"></div>
-<script src="/dist/lib/tape.iife.js"></script>
+<script src="/dist/lib/candor.iife.js"></script>
 <script>
-  // No build step, no modules: the IIFE bundle exposes window.Tape.
+  // No build step, no modules: the IIFE bundle exposes window.Candor.
   const query = new URLSearchParams(location.search);
   const symbol = query.get("symbol") || "BTC/USD";
   const dark = query.has("theme") ? query.get("theme") === "ink" : matchMedia("(prefers-color-scheme: dark)").matches;
   const theme = dark ? "ink" : "paper";
   document.documentElement.dataset.theme = theme;
-  const chart = Tape.createChart(document.getElementById("chart"), { interval: 60, theme });
+  const chart = Candor.createChart(document.getElementById("chart"), { interval: 60, theme });
   fetch("/api/history?outputsize=1000&symbol=" + encodeURIComponent(symbol))
     .then((r) => r.json())
     .then(({ bars }) => {
