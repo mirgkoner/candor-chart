@@ -291,7 +291,8 @@ feed.on("error", ({ message }) => log(`server: ${message}`, "warn"));
 
 // A production page would backfill at once. This one waits a few seconds so the hatched slot is
 // on screen long enough to be seen before history fills it.
-const GAP_FILL_DELAY_MS = 4000;
+// ?gapfill=<seconds> changes the wait (a long one keeps a gap on screen for a walkthrough).
+const GAP_FILL_DELAY_MS = Math.max(0, Number(params.get("gapfill") ?? 4) || 0) * 1000;
 chart.on("gap", (g) => {
   const gen = generation;
   log(`gap: ${g.bars} missing bar(s) from ${fmtTime(g.from)}; asking history in ${GAP_FILL_DELAY_MS / 1000} s`, "warn");
