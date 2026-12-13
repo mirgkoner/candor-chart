@@ -13,8 +13,9 @@ const OLDER_PAGE = 5000;
 /** Stop paging left here: enough for ~125 four-hour candles, and a bound on memory. */
 const MAX_BASE_BARS = 30_000;
 /** How long after a bar closes we first ask the server whether history has confirmed it. */
-const CONFIRM_DELAY_MS = 8_000;
-const CONFIRM_RETRY_MS = 20_000;
+// The relay reconciles 40 s into each minute (when Twelve Data has the bar), so ask just after.
+const CONFIRM_DELAY_MS = 45_000;
+const CONFIRM_RETRY_MS = 15_000;
 const CHAOS_ON: Required<Omit<ChaosSettings, "blackout">> = { dup: 0.2, reorder: 0.2, drop: 0.1, disconnectEvery: 20 };
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;

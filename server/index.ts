@@ -1,7 +1,7 @@
 // Single Fastify process: one upstream Twelve Data WebSocket fanned out to browsers on /ws,
 // REST history from a shared in-memory store, per-client chaos mode, and the static demo.
 import "dotenv/config";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import Fastify, { type FastifyError, type FastifyReply } from "fastify";
 import cors from "@fastify/cors";
@@ -17,7 +17,9 @@ import { llmsTxt, openapi } from "./agent-docs.js";
 const PORT = Number(process.env.PORT ?? 3000);
 const KEY = process.env.TWELVEDATA_API_KEY?.trim() || "";
 const MOCK = !KEY || process.env.MOCK_FEED === "1";
-const COMMIT = process.env.GIT_SHA?.trim() || null;
+// The deploy script writes the commit into a COMMIT file next to package.json; changing an app
+// setting instead would restart the host in the middle of a deployment.
+const COMMIT = (existsSync("COMMIT") ? readFileSync("COMMIT", "utf8").trim() : "") || process.env.GIT_SHA?.trim() || null;
 // Crypto trades 24/7; anything listed in SYMBOLS is appended (e.g. forex for weekdays).
 const DEFAULT_SYMBOLS = ["BTC/USD", "ETH/USD", "SOL/USD", "XRP/USD", "DOGE/USD", "ADA/USD", "LTC/USD", "AVAX/USD"];
 const SYMBOLS = [...new Set([...DEFAULT_SYMBOLS, ...(process.env.SYMBOLS ?? "").split(",").map((s) => s.trim()).filter(Boolean)])];
@@ -25,6 +27,8 @@ const MAX_SUBS_PER_CLIENT = 20;
 
 /** Background REST calls go out one at a time, this far apart, so a burst can't trip the per-minute limit. */
 const REST_SPACING_MS = 300;
+/** How far into each minute the reconciliation round starts. */
+const ROUND_OFFSET_MS = 40_000;
 /** Symbols nobody is watching are reconciled every this many one-minute rounds. */
 const IDLE_ROUNDS = 5;
 /** No real price for this long means the feed is gone (crypto ticks about once a second). */
@@ -249,12 +253,13 @@ if (MOCK) {
   }
   openTd();
 
-  // Rounds start 10 s into each minute: late enough for Twelve Data to have the bar that just closed.
+  // Rounds start 40 s into each minute. Measured on the day: time_series shows a 1-minute bar
+  // between 20 and 40 s after it closes, so a round at :10 always confirmed the bar before it.
   const nextRound = () =>
     setTimeout(() => {
       reconcileRound();
       nextRound();
-    }, 60_000 - ((Date.now() - 10_000) % 60_000));
+    }, 60_000 - ((Date.now() - ROUND_OFFSET_MS) % 60_000));
   nextRound();
   setInterval(retryReal, RETRY_REAL_MS);
   setInterval(() => {
