@@ -3,7 +3,7 @@
 import { createChart, ema, type Bar, type Gap, type Theme, type ThemeName, type UpdateResult } from "../src/index.js";
 import { FeedClient, type ChaosSettings, type FeedTick } from "./feed-client.js";
 import { installInspector, installReplay } from "./insights.js";
-import { installTiles } from "./tiles.js";
+import { installPeriodChanges, installTiles } from "./tiles.js";
 
 const BASE = 60;
 const TIMEFRAMES: [string, number][] = [["1m", 60], ["5m", 300], ["15m", 900], ["30m", 1800], ["1h", 3600], ["2h", 7200], ["4h", 14400]];
@@ -377,6 +377,7 @@ const tfBox = $("tfs");
 for (const [label, sec] of TIMEFRAMES) {
   const b = document.createElement("button");
   b.textContent = label;
+  b.append(document.createElement("small"));
   b.className = "t";
   b.dataset.tf = String(sec);
   b.addEventListener("click", () => chart.setTimeframe(sec));
@@ -420,6 +421,29 @@ $("pin").addEventListener("click", () => {
   renderPin();
 });
 setInterval(renderPin, 500);
+
+// Thirty-second tour: three buttons that drive the same public API a host page would use.
+const tourSteps: Record<string, () => void> = {
+  "1": () => {
+    chart.scrollToLive();
+    requestAnimationFrame(() => { pinAnchor(); renderPin(); });
+  },
+  "2": () => {
+    const box = $("break") as HTMLDetailsElement;
+    box.open = true;
+    const dup = document.querySelector<HTMLInputElement>('input[data-chaos="dup"]');
+    if (dup && !dup.checked) dup.click();
+    if (feed.state === "open") $("blackout").click();
+    box.querySelector("table")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  },
+  "3": () => $("open-replay").click(),
+};
+for (const b of document.querySelectorAll<HTMLButtonElement>("#tour button")) {
+  b.addEventListener("click", () => {
+    tourSteps[b.dataset.step!]?.();
+    b.classList.add("done");
+  });
+}
 
 // paper / ink: CSS variables for the page, setTheme for the chart, and the choice goes in the URL.
 const themeButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-theme-set]")];
@@ -633,6 +657,7 @@ async function start() {
   if (!document.body.classList.contains("embed")) {
     installInspector(chart, fmtPrice);
     installTiles(chart, fmtPrice);
+    installPeriodChanges(chart, tfBox);
     installReplay(() => CHART_THEMES[theme]);
   }
   if (q) ($("break") as HTMLDetailsElement).open = true;
