@@ -80,12 +80,16 @@
   .tools { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; padding: 12px 18px 4px; }
   .group { display: flex; align-items: center; gap: 2px; }
   #view { margin-left: auto; }
+  #narrate[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
+  #narration { margin: 0 18px; padding: 8px 12px; border: 1px solid var(--rule); border-radius: 10px; background: var(--wash); }
+  #narration span { font: 11px var(--mono); color: var(--muted); }
+  #narration p { margin: 4px 0 0; font: 13px/1.45 var(--text); color: var(--ink); max-height: 4.4em; overflow: auto; }
   .pulse { position: absolute; left: -9px; top: -9px; width: 18px; height: 18px; border-radius: 50%; border: 1.5px solid var(--accent); opacity: 0; pointer-events: none; z-index: 2; }
   .pulse.on { animation: pulse 420ms ease-out; }
   @keyframes pulse { from { opacity: .9; scale: .35; } to { opacity: 0; scale: 1.25; } }
   #tour { display: flex; align-items: center; gap: 4px; margin: 0 0 12px; padding: 4px 4px 4px 10px; border: 1px solid var(--rule); border-radius: 15px; background: var(--wash); font: 12px var(--mono); color: var(--muted); }
   #tour span { margin-right: auto; white-space: nowrap; }
-  #tour button { font: 600 12px var(--text); padding: 5px 8px; border-radius: 11px; border: 0; background: transparent; color: var(--ink); cursor: pointer; white-space: nowrap; }
+  #tour button { font: 600 12px var(--text); padding: 5px 7px; border-radius: 11px; border: 0; background: transparent; color: var(--ink); cursor: pointer; white-space: nowrap; }
   #tour button:hover { background: var(--rule); }
   #tour button.done { color: var(--accent); }
   body.embed #tour { display: none; }
@@ -313,6 +317,7 @@
       <button class="t" id="fit" aria-pressed="false" disabled title="Fit loaded history to the chart (Home)"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 7V3h4m8 0h4v4m0 6v4h-4M6 17H2v-4M6 10h8"/></svg>Fit</button>
       <button class="t" id="live" aria-pressed="false" disabled title="Return to the latest candle and restore your zoom (End)">Live</button>
       <button class="t" id="pin" aria-pressed="false" title="Measure live from 20 bars ago: change, duration, best and worst since then"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M10 2v16M4 6h12"/><circle cx="10" cy="6" r="2"/></svg>Anchor</button>
+      <button class="t" id="narrate" aria-pressed="false" aria-controls="narration" title="Show the plain-text description that screen readers and agents get, updated as you pan, zoom or break the feed">Narrate</button>
     </div>
     </div>
     <dl class="tiles" id="tiles" hidden>
@@ -326,15 +331,19 @@
       <div id="chart"></div>
       <div id="overlay">Loading history</div>
     </div>
+    <div id="narration" hidden>
+      <span>chart.describe().summary</span>
+      <p id="narration-text" aria-live="polite"></p>
+    </div>
     <p class="gestures">Select a candle to measure from its close. Drag to pan, pinch or use +/− to zoom. Double-tap or press Esc to clear.</p>
     <p class="foot feed-strip" id="integrity">Connecting to feed</p>
   </div>
   <aside aria-label="Analysis and feed controls">
     <nav id="tour" aria-label="Thirty-second tour">
       <span>30 s tour</span>
-      <button data-step="1" title="Pin an anchor 20 bars back and watch change, best and worst update live">1 · Measure</button>
-      <button data-step="2" title="Duplicate ticks and skip a minute; the counters show what the server did and what the chart did">2 · Break feed</button>
-      <button data-step="3" title="Replay a crash hidden in one missing minute">3 · Hidden crash</button>
+      <button data-step="1" title="Pin an anchor 20 bars back and watch change, best and worst update live">1 Measure</button>
+      <button data-step="2" title="Duplicate ticks and skip a minute; the counters show what the server did and what the chart did">2 Break</button>
+      <button data-step="3" title="Replay a crash hidden in one missing minute">3 Crash</button>
     </nav>
     <section id="report" aria-labelledby="dd-title">
       <p class="eyebrow">Visible range <span id="window-duration"></span></p>

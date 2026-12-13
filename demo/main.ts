@@ -451,6 +451,22 @@ function pulse() {
   });
 }
 
+// Narrate: the same summary describe() hands to screen readers and language models, live.
+let narrating = false;
+function renderNarration() {
+  if (!narrating) return;
+  const text = chart.describe().summary;
+  const el = $("narration-text");
+  if (el.textContent !== text) el.textContent = text;
+}
+$("narrate").addEventListener("click", () => {
+  narrating = !narrating;
+  $("narrate").setAttribute("aria-pressed", String(narrating));
+  $("narration").hidden = !narrating;
+  renderNarration();
+});
+setInterval(renderNarration, 1000);
+
 // Thirty-second tour: three buttons that drive the same public API a host page would use.
 const tourSteps: Record<string, () => void> = {
   "1": () => {
