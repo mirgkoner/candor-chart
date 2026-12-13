@@ -149,10 +149,11 @@ export function createChart(container: HTMLElement, options: ChartOptions): Char
   // is a loop over these sets and debug can count what is still alive.
   const listeners = new Set<Disposer>();
   /** Attach a listener and get back its remover. Every registration goes through here. */
-  function listen(target: EventTarget, type: string, fn: (e: any) => void, opts?: AddEventListenerOptions): Disposer {
-    target.addEventListener(type, fn, opts);
+  function listen<E extends Event>(target: EventTarget, type: string, fn: (e: E) => void, opts?: AddEventListenerOptions): Disposer {
+    const handler = fn as EventListener; // the DOM types cannot tie the event name to its class here
+    target.addEventListener(type, handler, opts);
     const off = () => {
-      if (listeners.delete(off)) target.removeEventListener(type, fn, opts);
+      if (listeners.delete(off)) target.removeEventListener(type, handler, opts);
     };
     listeners.add(off);
     return off;
