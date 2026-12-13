@@ -432,7 +432,7 @@ function applyChaos() {
   for (const b of chaosBoxes) b.checked = chaos[b.dataset.chaos as keyof typeof chaos] > 0;
   const all = (Object.keys(CHAOS_ON) as (keyof typeof chaos)[]).every((k) => chaos[k] > 0);
   $("chaos-all").setAttribute("aria-pressed", String(all));
-  $("chaos-all").textContent = all ? "All four off" : "All four on";
+  $("chaos-all").textContent = all ? "All off" : "All on";
   syncUrl();
 }
 for (const b of chaosBoxes) {

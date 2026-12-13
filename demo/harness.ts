@@ -561,6 +561,16 @@ async function runGestures() {
     // ---- mouse
     let a = vis();
     rows.push(verify("Chart starts following live", "followingLive=true", `followingLive=${live()}, ${a.bars} bars visible`, live(), "createChart in 800×400, setHistory(600 bars)"));
+    const initialDrop = c.drawdown();
+    c.fitContent();
+    c.fitContent();
+    rows.push(verify("Fit widens the measured range", "more visible bars", `${a.bars} → ${vis().bars}`, c.describe().viewMode === "fit" && vis().bars > a.bars));
+    c.scrollToLive();
+    rows.push(check("Live restores pre-fit zoom", a.bars, vis().bars));
+    rows.push(check("Live restores the drawdown period", initialDrop?.from ?? "missing", c.drawdown()?.from ?? "missing"));
+    d.key("Home");
+    d.key("End");
+    rows.push(check("Home and End restore the same view", a.from, vis().from));
     d.drag(MOUSE, "mouse", 300, 150, 500, 150);
     let b = vis();
     rows.push(verify("Mouse: drag to the right shows older bars", "followingLive=false, from earlier", `followingLive=${live()}, from ${rel(a.from)} → ${rel(b.from)}`, !live() && b.from < a.from, "pointerdown (300,150), 10 moves to (500,150), pointerup"));

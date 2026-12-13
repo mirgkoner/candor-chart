@@ -83,6 +83,53 @@ describe("ChartEngine layout", () => {
 });
 
 describe("ChartEngine view anchoring", () => {
+  test("Fit twice then Live restores both the zoom and the drawdown window", () => {
+    const e = engine(1500);
+    e.key("+", false);
+    const start = e.describe().visible!;
+    const risk = e.drawdown();
+    e.fitContent();
+    e.fitContent();
+    assert.equal(e.describe().viewMode, "fit");
+    assert.ok(e.describe().visible!.bars > start.bars);
+    assert.equal(e.drawdown()!.from, e.describe().visible!.from);
+    e.scrollToLive();
+    assert.equal(e.describe().viewMode, "live");
+    assert.deepEqual(e.describe().visible, start);
+    assert.deepEqual(e.drawdown(), risk);
+  });
+
+  test("Home, resize, pan and End preserve the pre-fit zoom and show the latest tick", () => {
+    const e = engine(1500);
+    const spacing = e.context().spacing;
+    e.key("Home", false);
+    e.setSize(375, 450);
+    panToPast(e, 80);
+    assert.equal(e.describe().viewMode, "custom");
+    const time = e.bars().at(-1)!.time + I;
+    e.pushTick({ time, price: 101 });
+    e.key("End", false);
+    assert.equal(e.context().spacing, spacing);
+    assert.equal(e.describe().visible?.to, time);
+    assert.equal(e.describe().newBarsWhileAway, 0);
+  });
+
+  test("Fit only fits loaded data and does not carry its scale to another symbol or interval", () => {
+    const e = engine(1500);
+    const spacing = e.context().spacing;
+    let requests = 0;
+    e.on("needHistory", () => requests++);
+    e.setTimeframe(300);
+    e.fitContent();
+    assert.equal(requests, 0);
+    e.setTimeframe(60);
+    assert.equal(e.context().spacing, spacing);
+    e.fitContent();
+    e.setHistory(makeBars(300, I));
+    assert.equal(e.describe().viewMode, "live");
+    assert.equal(e.context().spacing, spacing);
+  });
+
   test("looking at the past: ticks that open new bars do not move the view", () => {
     const e = engine(500);
     panToPast(e, 400);

@@ -58,7 +58,9 @@ export interface Chart {
   pushBar(bar: Bar): UpdateResult;
   setTimeframe(seconds: number): void;
   getTimeframe(): number;
+  /** Fit as many loaded candles as possible while retaining the previous zoom. */
   fitContent(): void;
+  /** Return to the latest candle, undoing Fit and manual price scaling. */
   scrollToLive(): void;
   stats(): FeedStats;
   gaps(): Gap[];
@@ -503,6 +505,7 @@ export function createChart(container: HTMLElement, options: ChartOptions): Char
     // Leave browser/OS shortcuts (Ctrl+R, Cmd+F, ...) alone.
     if (destroyed || e.ctrlKey || e.metaKey || e.altKey) return;
     if (engine.key(e.key, e.shiftKey)) {
+      if (e.key === "Home" || e.key === "End") announced = "";
       e.preventDefault();
       schedule();
     }
@@ -556,8 +559,8 @@ export function createChart(container: HTMLElement, options: ChartOptions): Char
         lastTimeframe = engine.getTimeframe();
       }, undefined),
     getTimeframe: () => (destroyed ? lastTimeframe : engine.getTimeframe()),
-    fitContent: () => act(() => engine.fitContent(), undefined),
-    scrollToLive: () => act(() => engine.scrollToLive(), undefined),
+    fitContent: () => act(() => { engine.fitContent(); announced = ""; }, undefined),
+    scrollToLive: () => act(() => { engine.scrollToLive(); announced = ""; }, undefined),
     stats: () => (destroyed ? { ...finalStats! } : engine.stats()),
     gaps: () => (destroyed ? [] : engine.gaps()),
     integrity: () => (destroyed ? { ...finalStats!, gaps: [] } : { ...engine.stats(), gaps: engine.gaps() }),

@@ -36,17 +36,28 @@
   :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
-  button, select { font: 13px/1 var(--mono); color: var(--ink); background: transparent; border: 1px solid var(--ink);
-    border-radius: 0; min-height: var(--tap); padding: 0 12px; cursor: pointer; touch-action: manipulation; }
-  select { border-radius: 2px; border-color: var(--rule); padding: 0 6px; font-size: 14px; }
+  button, select { font: 600 13px/1 var(--text); color: var(--ink); background: transparent; border: 1px solid var(--rule);
+    border-radius: 13px; min-height: var(--tap); padding: 0 12px; cursor: pointer; touch-action: manipulation; }
+  @media (prefers-reduced-motion: no-preference) {
+    button, select { transition: background-color .14s, color .14s, border-color .14s; }
+  }
   button:hover, select:hover { border-color: var(--accent); }
-  /* Text controls: no box, the active one carries a thick underline. */
-  .t { border: 0; border-bottom: 3px solid transparent; border-top: 3px solid transparent; padding: 0 7px; min-width: 36px; color: var(--muted); }
-  .t:hover { color: var(--ink); }
-  .t[aria-pressed="true"] { color: var(--ink); border-bottom-color: var(--accent); }
-  .t.ema::before { content: ""; display: inline-block; width: 13px; border-top: 2px solid var(--c); vertical-align: middle; margin-right: 6px; }
-  .t.ema[aria-pressed="true"] { border-bottom-color: var(--c); }
-  .t.ema[aria-pressed="false"] { text-decoration: line-through; }
+  button:disabled { cursor: default; opacity: .55; }
+  .t { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 34px; border: 0; border-radius: 11px;
+    padding: 0 10px; min-width: 38px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .t svg { width: 15px; height: 15px; }
+  #tfs, #view, #theme { background: var(--wash); border: 1px solid var(--rule); border-radius: 15px; padding: 3px; }
+  #theme { background: #161c27; }
+  .t:hover { color: var(--ink); background: color-mix(in srgb, var(--muted) 16%, transparent); }
+  .t[aria-pressed="true"] { color: var(--bg); background: var(--ink); }
+  #theme .t[aria-pressed="true"] { background: #334054; color: white; }
+  #tfs .t[aria-pressed="true"] { background: var(--accent); }
+  #averages { gap: 6px; }
+  .t.ema { border: 1px solid var(--rule); }
+  .t.ema::before { content: ""; width: 13px; border-top: 2px dashed var(--muted); }
+  .t.ema[aria-pressed="true"] { color: var(--ink); background: color-mix(in srgb, var(--c) 8%, var(--bg)); border-color: color-mix(in srgb, var(--c) 39%, var(--bg)); }
+  .t.ema[aria-pressed="true"]::before { border-top: 3px solid var(--c); border-radius: 3px; }
+  .t.ema:hover { border-color: var(--c); }
 
   header { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 20px; padding: 10px 22px;
     background: var(--band); color: #fff; }
@@ -57,7 +68,7 @@
   h1 { display: flex; align-items: center; gap: 8px; font: italic 700 32px/1 Georgia, serif; letter-spacing: -.06em; margin: 0;
     padding-right: 22px; border-right: 1px solid var(--rule); }
   h1 svg { width: 32px; height: 32px; }
-  header select { font-weight: 600; border-color: transparent; padding: 0; }
+  header select { font: 600 14px var(--mono); padding: 0 8px; background: #161c27; }
   #source { margin-left: auto; font: 12px var(--mono); }
   #source::before { content: ""; display: inline-block; background: var(--up); width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; }
   body.stale #source::before { background: var(--warn); }
@@ -66,15 +77,15 @@
   #change { font-size: 13px; color: var(--muted); }
   #change.up { color: var(--up); } #change.down { color: var(--down); }
   body.stale #price { color: var(--muted); }
-  .tools { display: flex; align-items: center; flex-wrap: wrap; gap: 0 14px; padding: 3px 14px 0; border-bottom: 1px solid var(--rule); }
-  .group { display: flex; align-items: center; }
-  .tools .group + .group { border-left: 1px solid var(--rule); padding-left: 12px; }
-  .tools .group:last-child { margin-left: auto; }
-  .tools .t[aria-pressed="true"] { font-weight: 700; }
-  .tools .t:hover, .actions button:hover { background: var(--wash); }
-  #live { color: var(--accent); }
-  #live::before { content: "↗ "; }
-  .group .sep { color: var(--muted); font: 13px var(--mono); padding: 0 1px; }
+  .tools { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; padding: 12px 18px 4px; }
+  .group { display: flex; align-items: center; gap: 2px; }
+  #view { margin-left: auto; }
+  #live::before { content: ""; border: 1.5px solid; width: 7px; height: 7px; border-radius: 50%; }
+  #live[aria-pressed="true"] { background: #114434; color: #dcfff4; }
+  #live[aria-pressed="true"]::before { border-color: #5ce5b6; background: #5ce5b6; }
+  body.stale #live[aria-pressed="true"] { background: var(--rule); color: var(--muted); }
+  body.stale #live[aria-pressed="true"]::before { background: transparent; border-color: currentColor; }
+  .actions button:hover { background: var(--wash); }
 
   main { flex: 1; display: flex; flex-direction: column; min-height: 0; }
   .stage { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
@@ -115,7 +126,7 @@
   .metric strong { font: 600 36px/1.15 var(--mono); letter-spacing: -.055em; }
   .metric span, .scale, .note { font: 12px/1.4 var(--mono); color: var(--muted); }
   #underwater { display: block; width: 100%; height: 65px; border-top: 1px solid var(--accent); }
-  .scale, .note { margin: 6px 0 0; display: flex; justify-content: space-between; gap: 4px; font-size: 11px; }
+  .scale, .note { margin: 6px 0 0; display: flex; justify-content: space-between; gap: 4px; font-size: 12px; }
   .steps { margin: 12px 0; padding: 0; list-style: none; }
   .steps li { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; font-size: 13px; padding: 5px 0; }
   .steps time, .steps b { font: 12px/1.45 var(--mono); }
@@ -153,7 +164,10 @@
   .checks label { display: grid; grid-template-columns: 22px 1fr; align-items: center; min-height: var(--tap); cursor: pointer; }
   .checks input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
   .checks small { display: block; color: var(--muted); font-size: 13px; line-height: 1.3; }
-  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 12px; }
+  .actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 6px 0 12px; }
+  .actions button { white-space: nowrap; padding-inline: 6px; }
+  .checks label { min-height: 36px; }
+  .checks small { font-size: 12px; }
 
   table { border-collapse: collapse; width: 100%; margin: 0 0 12px; font: 12px/1.4 var(--mono); font-variant-numeric: tabular-nums; }
   th, td { text-align: left; font-weight: 400; padding: 3px 0; border-bottom: 1px solid var(--rule); }
@@ -231,9 +245,33 @@
     body.embed { --tap: 30px; }
     body.embed #price { font-size: 17px; }
   }
-  /* Rounder controls and panels. */
-  button:not(.t), select, .wide, .tiles div, dialog { border-radius: 10px; }
-  .t { border-radius: 8px 8px 0 0; }
+  .wide { border-radius: 14px; min-height: 43px; font-size: 14px; }
+  .sim { border-radius: 7px; padding: 4px 7px; }
+  .tiles { grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(0, 1.35fr); }
+  .tiles div { border-radius: 13px; }
+  .tiles dt { font: 500 12px/1.35 var(--text); letter-spacing: 0; text-transform: none; }
+  dialog { border-radius: 22px; }
+  dialog form button { background: var(--wash); border-radius: 50%; width: 38px; padding: 0; }
+  .eyebrow { display: flex; align-items: center; justify-content: space-between; letter-spacing: .05em; }
+  #window-duration { color: var(--accent); text-transform: none; font-size: 12px; }
+  .calculation { font-size: 12px; color: var(--muted); margin: 4px 0 9px; }
+  #locate[aria-pressed="true"] { background: var(--wash); color: var(--accent); border-color: var(--accent); }
+  @media (min-width: 1000px) and (max-width: 1099px), (min-width: 701px) and (max-width: 749px) {
+    .tools { gap: 6px; padding-inline: 12px; }
+    .tools .t { min-width: 32px; padding-inline: 7px; }
+  }
+  @media (max-width: 700px) {
+    .tools { padding: 8px 10px 0; gap: 6px; }
+    .tools .group + .group { padding-left: 3px; }
+    .tiles { grid-template-columns: repeat(3,minmax(0,1fr)); padding: 8px 10px; gap: 5px; }
+    .tiles div { padding-inline: 7px; }
+    .tiles dd { font-size: 13px; }
+    header .t { min-height: 29px; }
+    header select { min-height: 34px; padding: 0 3px; }
+    .sim { padding-inline: 4px; }
+  }
+  @media (max-width: 639px) { #tfs { width: 100%; } #tfs .t { flex: 1; } }
+  @media (max-width: 355px) { .t.ema::before { width: 8px; } #averages { gap: 3px; } }
 </style>
 </head>
 <body>
@@ -245,20 +283,20 @@
   <span id="simulated" class="sim" hidden title="The upstream feed is not available; these prices are generated by the server.">simulated data</span>
   <span id="source">Connecting</span>
   <div class="group" id="theme" role="group" aria-label="Theme">
-    <button class="t" data-theme-set="paper" aria-pressed="false">Paper</button><span class="sep" aria-hidden="true">/</span><button class="t" data-theme-set="ink" aria-pressed="false">Ink</button>
+    <button class="t" data-theme-set="paper" aria-pressed="false">Paper</button><button class="t" data-theme-set="ink" aria-pressed="false">Ink</button>
   </div>
 </header>
 <main>
   <div class="stage">
     <div class="tools">
     <div class="group" id="tfs" role="group" aria-label="Timeframe"></div>
-    <div class="group" role="group" aria-label="Moving averages">
+    <div class="group" id="averages" role="group" aria-label="Moving averages">
       <button class="t ema" data-ema="20" data-color="#06b6d4" style="--c:#06b6d4" aria-pressed="true" title="Exponential moving average, 20 bars">EMA 20</button>
       <button class="t ema" data-ema="50" data-color="#a855f7" style="--c:#a855f7" aria-pressed="true" title="Exponential moving average, 50 bars">EMA 50</button>
     </div>
-    <div class="group">
-      <button class="t" id="fit" title="Fit as much history as possible">Fit</button>
-      <button class="t" id="live" title="Return to the newest bar">Live</button>
+    <div class="group" id="view" role="group" aria-label="Chart view">
+      <button class="t" id="fit" aria-pressed="false" disabled title="Fit loaded history to the chart (Home)"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 7V3h4m8 0h4v4m0 6v4h-4M6 17H2v-4M6 10h8"/></svg>Fit</button>
+      <button class="t" id="live" aria-pressed="false" disabled title="Return to the latest candle and restore your zoom (End)">Live</button>
     </div>
     </div>
     <dl class="tiles" id="tiles" hidden>
@@ -277,8 +315,9 @@
   </div>
   <aside aria-label="Analysis and feed controls">
     <section id="report" aria-labelledby="dd-title">
-      <p class="eyebrow">Visible range · 1m closes</p>
+      <p class="eyebrow">Visible range <span id="window-duration"></span></p>
       <h2 id="dd-title">Maximum drawdown</h2>
+      <p class="calculation">Based on visible 1m closes. Pan or zoom to change the period.</p>
       <div id="inspection" hidden>
         <div class="metric"><strong id="depth"></strong><span id="descent"></span></div>
         <canvas id="underwater" width="720" height="144" aria-hidden="true"></canvas>
@@ -312,9 +351,9 @@
         <label><input type="checkbox" data-chaos="disconnectEvery" /><span>Close the socket every 20 ticks<small>The page reconnects and backfills from history.</small></span></label>
       </fieldset>
       <div class="actions">
-        <button id="chaos-all" aria-pressed="false">All four on</button>
-        <button id="blackout" title="Drop every tick until the next whole minute has passed">Skip a minute</button>
-        <button id="kill" title="Close this tab's socket once">Kill socket</button>
+        <button id="chaos-all" aria-pressed="false" title="Turn on all four faults">All on</button>
+        <button id="blackout" title="Drop every tick until the next whole minute has passed">Skip 1m</button>
+        <button id="kill" title="Close this tab's socket once">Kill WS</button>
       </div>
       <p>Skip a minute keeps the socket open and sends nothing until a whole minute has passed. The chart hatches the missing bar as a gap. This page waits <span id="gap-wait">four seconds</span> before it asks history to fill it, so you can see it.</p>
       <table>

@@ -27,7 +27,7 @@ export function markDrawdown(ctx: OverlayContext, out: Prim[], d: Drawdown) {
   out.push({ t: "clip", x: 0, y: ctx.priceTop, w: ctx.width, h: ctx.priceHeight });
   out.push({ t: "rect", x: x1 - 4, y: y1, w: x2 - x1 + 8, h: y2 - y1, fill: accent, fillAlpha: 0.09 });
   out.push({ t: "segments", stroke: accent, width: 1.5, dash: [4, 3], data: [x1, y1, x2, y2] });
-  for (const [x, y, name, dy] of [[x1, y1, "Peak", -17], [x2, y2, "Low", 17]] as const) {
+  for (const [x, y, name, dy] of [[x1, y1, "Peak", -17], [x2, y2, "Trough", 17]] as const) {
     out.push({ t: "rect", x: x - 4, y: y - 4, w: 8, h: 8, radius: 4, fill: accent, stroke: background });
     if (y < ctx.priceTop || y > ctx.priceTop + ctx.priceHeight) continue;
     out.push({ t: "text", x: Math.min(ctx.width - 23, Math.max(23, x)), y: Math.max(ctx.priceTop + 10, Math.min(ctx.priceTop + ctx.priceHeight - 10, y + dy)),
@@ -61,6 +61,7 @@ export function installInspector(chart: Chart, format: (price: number) => string
   const overlay = {
     above(ctx: OverlayContext, out: Prim[]) {
       const d = chart.drawdown();
+      el("window-duration").textContent = d ? duration(d.to - d.from + d.interval) : "";
       toggle.disabled = !d?.changePct;
       el("inspection").hidden = !d;
       if (!d) return;

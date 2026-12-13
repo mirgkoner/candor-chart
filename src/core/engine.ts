@@ -43,6 +43,9 @@ export class ChartEngine implements Engine {
   private width = 0;
   private height = 0;
   private view: ts.TimeView = { spacing: 8, rightIndex: ts.LIVE_RIGHT_MARGIN };
+  private fitting = false;
+  /** Retained across repeated Fit, panning and resizes until the user returns to live. */
+  private beforeFit: number | null = null;
   private axisW = MIN_AXIS_W;
   /** null = auto scale over visible bars. */
   private manualRange: PriceRange | null = null;
@@ -90,6 +93,7 @@ export class ChartEngine implements Engine {
   setTheme(theme: ThemeInput) {
     this.theme = resolveTheme(theme);
     this.axisW = MIN_AXIS_W;
+    this.refit();
     this.invalidate();
   }
   getTheme(): Theme {
@@ -149,7 +153,7 @@ export class ChartEngine implements Engine {
     this.lastLiveAt = 0;
     this.wasStale = false;
     this.axisW = MIN_AXIS_W;
-    this.view = ts.liveView(this.bars().length, this.view.spacing);
+    this.restoreLive();
     this.invalidate();
   }
 
@@ -197,7 +201,7 @@ export class ChartEngine implements Engine {
    */
   private keepAnchor(change: () => void) {
     const before = this.bars();
-    const following = this.width === 0 || ts.isFollowingLive(this.view, this.plotW(), before.length);
+    const following = !this.sized || ts.isFollowingLive(this.view, this.plotW(), before.length);
     const anchorIdx = Math.max(0, Math.min(before.length - 1, Math.round(this.view.rightIndex)));
     const anchorTime = before[anchorIdx]?.time;
     const frac = this.view.rightIndex - anchorIdx;
@@ -205,7 +209,9 @@ export class ChartEngine implements Engine {
     const lastBefore = before[countBefore - 1]?.time ?? -Infinity;
     change();
     const after = this.bars();
-    if (following) {
+    if (this.fitting) {
+      if (after.length !== countBefore) this.refit();
+    } else if (following) {
       const offset = this.view.rightIndex - (countBefore - 1);
       this.view = { ...this.view, rightIndex: after.length - 1 + offset };
       this.newBarsWhileAway = 0;
@@ -226,7 +232,7 @@ export class ChartEngine implements Engine {
     const centreTime = before[Math.max(0, Math.min(before.length - 1, centreIdx))]?.time;
     this.tf = seconds;
     const after = this.bars();
-    if (following || centreTime === undefined) this.view = ts.liveView(after.length, this.view.spacing);
+    if (following || centreTime === undefined) this.restoreLive();
     else {
       const i = indexAtOrAfter(after, Math.floor(centreTime / seconds) * seconds);
       this.view = { ...this.view, rightIndex: i + (w / 2) / this.view.spacing };
@@ -276,27 +282,46 @@ export class ChartEngine implements Engine {
       this.sized = true;
       this.view = ts.liveView(this.bars().length, this.view.spacing);
     }
+    this.refit();
     this.invalidate();
   }
 
-  fitContent() {
+  private refit() {
+    if (!this.fitting) return;
     const n = this.bars().length;
     const w = this.plotW();
     if (!n || !w) return;
-    this.view = ts.clampView({ spacing: w / (n + ts.LIVE_RIGHT_MARGIN), rightIndex: n - 1 + ts.LIVE_RIGHT_MARGIN }, w, n);
+    this.view = ts.clampView(ts.liveView(n, w / (n + ts.LIVE_RIGHT_MARGIN)), w, n);
+  }
+
+  fitContent() {
+    if (!this.bars().length || !this.plotW()) return;
+    this.beforeFit ??= this.view.spacing;
+    this.fitting = true;
+    this.refit();
+    this.newBarsWhileAway = 0;
+    this.pointer = null;
     this.manualRange = null;
     this.invalidate();
   }
 
-  scrollToLive() {
+  private restoreLive() {
     this.newBarsWhileAway = 0;
-    this.view = ts.liveView(this.bars().length, this.view.spacing);
+    this.view = ts.liveView(this.bars().length, this.beforeFit ?? this.view.spacing);
+    this.beforeFit = null;
+    this.fitting = false;
+    this.pointer = null;
     this.manualRange = null;
+  }
+
+  scrollToLive() {
+    this.restoreLive();
     this.invalidate();
   }
 
   private setView(v: ts.TimeView) {
     const n = this.bars().length;
+    this.fitting = false;
     this.view = ts.clampView(v, this.plotW(), n);
     if (ts.isFollowingLive(this.view, this.plotW(), n)) this.newBarsWhileAway = 0;
     this.invalidate();
@@ -308,6 +333,8 @@ export class ChartEngine implements Engine {
    * Once per oldest bar: the next request needs mergeHistory() to have moved that bar back.
    */
   private maybeNeedHistory() {
+    // Fit is an overview of loaded data. It must not recursively fetch all available history.
+    if (this.fitting) return;
     const oldest = this.base.at(0);
     if (!oldest || !this.width || oldest.time >= this.requestedHistoryBefore) return;
     if (ts.xToIndex(0, this.view, this.plotW()) >= NEED_HISTORY_BARS) return;
@@ -488,14 +515,22 @@ export class ChartEngine implements Engine {
     };
   }
 
-  /** Analyse the base closes under the visible candles, excluding the renderer's overscan. */
+  /** One window for the summary and drawdown. The painter also needs the neighbouring candles. */
+  private analysisRange(count: number) {
+    const w = this.plotW();
+    if (!w || !this.height) return { from: 0, to: -1 };
+    return {
+      from: Math.max(0, Math.ceil(ts.xToIndex(0, this.view, w))),
+      to: Math.min(count - 1, Math.floor(this.view.rightIndex)),
+    };
+  }
+
   drawdown() {
     const bars = this.bars();
-    const w = this.plotW();
-    if (!w || !this.height || !bars.length) return null;
-    const first = bars[Math.max(0, Math.ceil(ts.xToIndex(0, this.view, w)))];
-    const last = bars[Math.min(bars.length - 1, Math.floor(this.view.rightIndex))];
-    if (!first || !last) return null;
+    const { from, to } = this.analysisRange(bars.length);
+    if (from > to) return null;
+    const first = bars[from];
+    const last = bars[to];
     return drawdown(this.base, this.base.lowerBound(first.time), this.base.lowerBound(last.time + this.tf) - 1);
   }
 
@@ -505,7 +540,7 @@ export class ChartEngine implements Engine {
    */
   describe(): Description {
     const bars = this.bars();
-    const { from, to } = ts.visibleRange(this.view, this.plotW(), bars.length);
+    const { from, to } = this.analysisRange(bars.length);
     let hi = -Infinity;
     let lo = Infinity;
     let provisional = 0;
@@ -514,8 +549,8 @@ export class ChartEngine implements Engine {
       lo = Math.min(lo, bars[i].low);
       if (!bars[i].confirmed) provisional++;
     }
-    const first = bars[from];
-    const last = bars[to];
+    const first = from <= to ? bars[from] : undefined;
+    const last = from <= to ? bars[to] : undefined;
     const newest = bars[bars.length - 1];
     // Only the base bars under the visible window are scanned, however long the series is.
     const gapsVisible = first && last ? this.base.gaps(this.base.lowerBound(first.time) + 1, this.base.lowerBound(last.time + this.tf) - 1) : [];
@@ -536,10 +571,12 @@ export class ChartEngine implements Engine {
       if (anchor) text.push(`Since the anchor at ${fullTime(anchor.fromTime, this.tf)}: ${anchor.changePct >= 0 ? "+" : ""}${anchor.changePct.toFixed(2)}%, best ${anchor.maxUpPct.toFixed(2)}%, worst ${anchor.maxDownPct.toFixed(2)}%.`);
       if (anchor?.missing) text.push(`Partial measurement. ${anchor.missing} missing base intervals.`);
     } else text.push(bars.length ? "Data is loaded but nothing is visible: the chart has no size." : "No data loaded.");
+    const followingLive = ts.isFollowingLive(this.view, this.plotW(), bars.length);
     return {
       summary: text.join(" "),
       timeframe: this.tf,
-      followingLive: ts.isFollowingLive(this.view, this.plotW(), bars.length),
+      viewMode: this.fitting ? "fit" : followingLive && this.beforeFit === null && !this.manualRange ? "live" : "custom",
+      followingLive,
       visible: first && last ? { from: first.time, to: last.time, bars: to - from + 1, high: hi, low: lo, changePct: ((last.close - first.open) / first.open) * 100, provisionalBars: provisional, gaps: gapsVisible } : null,
       last: newest ? { time: newest.time, close: newest.close, confirmed: newest.confirmed } : null,
       feed: { stale, secondsSinceUpdate: this.lastLiveAt ? Math.max(0, this.now - this.lastLiveAt) : null, ...this.base.stats },
@@ -664,6 +701,7 @@ export class ChartEngine implements Engine {
     if (axis.width > this.axisW) {
       // A wider axis means a narrower plot, so fewer visible bars and maybe another range.
       this.axisW = axis.width;
+      this.refit();
       ctx = this.context();
       axis = layoutPriceAxis(ctx);
     }

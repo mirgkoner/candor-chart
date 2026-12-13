@@ -11,9 +11,14 @@ function set(id: string, text: string, tone = "") {
 
 export function installTiles(chart: Chart, format: (price: number) => string) {
   const box = document.getElementById("tiles")!;
+  const fit = document.getElementById("fit") as HTMLButtonElement;
+  const live = document.getElementById("live") as HTMLButtonElement;
   chart.addOverlay({
     above() {
-      const v = chart.describe().visible;
+      const { visible: v, viewMode, last } = chart.describe();
+      fit.disabled = live.disabled = !last;
+      fit.setAttribute("aria-pressed", String(viewMode === "fit"));
+      live.setAttribute("aria-pressed", String(viewMode === "live"));
       box.hidden = !v;
       if (!v) return;
       const pct = v.changePct;

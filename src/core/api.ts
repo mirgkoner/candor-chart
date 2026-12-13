@@ -81,6 +81,8 @@ export interface Description {
   /** One sentence per fact, for screen readers, logs and language models. */
   summary: string;
   timeframe: number;
+  /** Fit also tracks new bars, but uses an overview zoom until Live restores the previous scale. */
+  viewMode: "live" | "fit" | "custom";
   followingLive: boolean;
   visible: {
     from: number;
