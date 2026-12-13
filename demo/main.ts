@@ -4,7 +4,17 @@ import { createChart, type Bar, type Gap, type ThemeName, type UpdateResult } fr
 import { FeedClient, type ChaosSettings, type FeedTick } from "./feed-client.js";
 
 const BASE = 60;
-const TIMEFRAMES: [string, number][] = [["1m", 60], ["5m", 300], ["15m", 900], ["1h", 3600], ["4h", 14400], ["1D", 86400]];
+const TIMEFRAMES: [string, number][] = [["1m", 60], ["5m", 300], ["15m", 900], ["1h", 3600], ["4h", 14400]];
+// No daily view: every timeframe is aggregated in the browser from 1-minute bars, and 100 daily
+// candles would mean shipping 144,000 of them.
+/** First page of 1-minute history; older pages load when the chart asks (needHistory). */
+const FIRST_PAGE = 1500;
+const OLDER_PAGE = 5000;
+/** Stop paging left here: enough for ~125 four-hour candles, and a bound on memory. */
+const MAX_BASE_BARS = 30_000;
+/** How long after a bar closes we first ask the server whether history has confirmed it. */
+const CONFIRM_DELAY_MS = 8_000;
+const CONFIRM_RETRY_MS = 20_000;
 const CHAOS_ON: Required<Omit<ChaosSettings, "blackout">> = { dup: 0.2, reorder: 0.2, drop: 0.1, disconnectEvery: 20 };
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -28,6 +38,10 @@ let buffer: FeedTick[] | null = [];
 let lastBarTime = 0;
 let olderLoading = false;
 let olderExhausted = false;
+let loadedBars = 0;
+/** Newest bar the server has reconciled with Twelve Data's REST history and we have merged. */
+let confirmedThrough = 0;
+let confirmTimer = 0;
 const gapRequests = new Set<string>();
 let backfilledBars = 0;
 let lastPrice: number | null = null;
@@ -39,7 +53,15 @@ let feedSource = "";
 
 // ---------------------------------------------------------------- history over REST
 
-async function fetchHistory(q: Record<string, string | number | undefined>): Promise<{ bars: Bar[]; more: boolean; source?: string }> {
+interface HistoryPage {
+  bars: Bar[];
+  more: boolean;
+  source?: string;
+  /** Open time of the newest closed bar the server has checked against upstream history. */
+  reconciledThrough?: number;
+}
+
+async function fetchHistory(q: Record<string, string | number | undefined>): Promise<HistoryPage> {
   const p = new URLSearchParams({ symbol, interval: "1min" });
   for (const [k, v] of Object.entries(q)) if (v != null) p.set(k, String(v));
   const res = await fetch(`/api/history?${p}`);
@@ -53,7 +75,9 @@ async function loadSymbol(next: string) {
   const gen = ++generation;
   buffer = [];
   lastBarTime = 0;
-  olderExhausted = false;
+  olderExhausted = olderLoading = false;
+  loadedBars = confirmedThrough = 0;
+  clearTimeout(confirmTimer);
   gapRequests.clear();
   lastPrice = dayOpen = null;
   renderQuote();
@@ -63,11 +87,18 @@ async function loadSymbol(next: string) {
   syncUrl();
   for (let attempt = 0; ; attempt++) {
     try {
-      const h = await fetchHistory({ outputsize: 5000 });
+      const h = await fetchHistory({ outputsize: FIRST_PAGE });
       if (gen !== generation) return;
-      feedSource = h.source ?? feedSource;
-      chart.setHistory(h.bars);
+      setSource(h.source);
+      // Bars the server built from its own stream and has not yet checked against upstream
+      // history go in as live bars, so the chart draws them as unconfirmed.
+      const through = h.reconciledThrough ?? Infinity;
+      chart.setHistory(h.bars.filter((b) => b.time <= through));
+      for (const b of h.bars) if (b.time > through) chart.pushBar(b);
+      confirmedThrough = Math.min(through, h.bars.at(-1)?.time ?? 0);
+      loadedBars = h.bars.length;
       noteBars(h.bars);
+      scheduleConfirm(CONFIRM_DELAY_MS);
       olderExhausted = !h.more;
       dayOpen = h.bars.find((b) => b.time >= Date.now() / 1000 - 86400)?.open ?? null;
       lastPrice = h.bars.at(-1)?.close ?? null;
@@ -94,6 +125,7 @@ async function backfill(reason: string) {
   try {
     const h = await fetchHistory({ start_date: lastBarTime, outputsize: 5000 });
     if (gen !== generation) return;
+    // Ticks are held in the buffer meanwhile, so the forming bar can be merged too.
     const n = chart.mergeHistory(h.bars);
     noteBars(h.bars);
     backfilledBars += h.bars.length;
@@ -112,9 +144,11 @@ async function fillGap(g: Gap) {
   const gen = generation;
   log(`gap: ${g.bars} missing bar(s) from ${fmtTime(g.from)}`, "warn");
   try {
-    const h = await fetchHistory({ start_date: g.from - BASE, end_date: g.to + BASE, outputsize: Math.min(5000, g.bars + 2) });
+    // Up to the last missing bar, never the one after it: that may be the bar still forming, and
+    // merging it here (no tick buffer) could overwrite a tick that arrived a moment ago.
+    const h = await fetchHistory({ start_date: g.from - BASE, end_date: g.to, outputsize: Math.min(5000, g.bars + 2) });
     if (gen !== generation) return;
-    chart.mergeHistory(h.bars);
+    chart.mergeHistory(closedOnly(h.bars));
     backfilledBars += h.bars.length;
     const left = chart.gaps().filter((x) => x.from <= g.to && x.to >= g.from).length;
     log(left ? `gap at ${fmtTime(g.from)}: no bars upstream either (market had no trades)` : `gap at ${fmtTime(g.from)} filled from history`, left ? "warn" : "ok");
@@ -124,21 +158,70 @@ async function fillGap(g: Gap) {
   }
 }
 
-async function loadOlder(before: number) {
+/**
+ * One page of older bars. The chart asks once per oldest bar and asks again by itself after the
+ * merge if the left edge is still on screen, so pages load one at a time until the view is full.
+ */
+async function loadOlder(before: number, attempt = 0) {
   if (olderLoading || olderExhausted) return;
+  if (loadedBars >= MAX_BASE_BARS) {
+    olderExhausted = true;
+    log(`stopped paging at ${num(loadedBars)} one-minute bars`);
+    return;
+  }
   olderLoading = true;
   const gen = generation;
+  let retry = false;
   try {
-    const h = await fetchHistory({ end_date: before - 1, outputsize: 5000 });
+    const h = await fetchHistory({ end_date: before - 1, outputsize: OLDER_PAGE });
     if (gen !== generation) return;
     const n = chart.mergeHistory(h.bars);
+    loadedBars += n;
     if (!h.more || n === 0) olderExhausted = true;
-    log(`loaded ${h.bars.length} older bars${olderExhausted ? " (start of history)" : ""}`, "ok");
+    log(`loaded ${num(h.bars.length)} older bars${olderExhausted ? " (start of history)" : ""}`, "ok");
   } catch (e) {
+    retry = gen === generation && attempt < 3;
     log(`older history failed: ${(e as Error).message}`, "warn");
   } finally {
-    olderLoading = false;
+    if (gen === generation) olderLoading = false;
   }
+  // The chart will not ask twice for the same oldest bar, so a failed page is retried here.
+  if (retry) {
+    await sleep(2000 * (attempt + 1));
+    if (gen === generation) void loadOlder(before, attempt + 1);
+  }
+}
+
+/** History bars that are safe to merge without holding ticks: everything before the current minute. */
+function closedOnly(bars: readonly Bar[]) {
+  const forming = Math.floor(Date.now() / 1000 / BASE) * BASE;
+  return bars.filter((b) => b.time < forming);
+}
+
+// A bar built from ticks is "what this tab's stream saw". It becomes confirmed when the server
+// has reconciled that minute with Twelve Data's REST history and we merge that bar in.
+function scheduleConfirm(ms: number) {
+  clearTimeout(confirmTimer);
+  confirmTimer = window.setTimeout(() => void confirmClosedBars(), ms);
+}
+
+async function confirmClosedBars() {
+  const newestClosed = lastBarTime - BASE;
+  if (buffer || !confirmedThrough || newestClosed <= confirmedThrough) return;
+  const gen = generation;
+  try {
+    const h = await fetchHistory({ start_date: confirmedThrough + BASE, outputsize: 500 });
+    if (gen !== generation) return;
+    const through = h.reconciledThrough ?? 0;
+    const final = closedOnly(h.bars).filter((b) => b.time <= through);
+    if (final.length) {
+      chart.mergeHistory(final);
+      confirmedThrough = Math.max(confirmedThrough, final.at(-1)!.time);
+    }
+  } catch {
+    // Not worth a log line: the next attempt is seconds away.
+  }
+  if (gen === generation && lastBarTime - BASE > confirmedThrough) scheduleConfirm(CONFIRM_RETRY_MS);
 }
 
 function noteBars(bars: readonly Bar[]) {
@@ -162,6 +245,7 @@ function applyTick(t: FeedTick) {
   }
   const bt = Math.floor(t.time / BASE) * BASE;
   if (bt > lastBarTime) lastBarTime = bt;
+  if (r.kind === "appended") scheduleConfirm(CONFIRM_DELAY_MS);
   const prev = lastPrice;
   lastPrice = t.price;
   renderQuote(prev);
@@ -191,7 +275,7 @@ feed.on("state", ({ state, retryInMs, code, attempt }) => {
   if (state === "waiting") log(`socket closed (${code}), retry #${attempt} in ${((retryInMs ?? 0) / 1000).toFixed(1)} s`, "warn");
   renderConn();
 });
-feed.on("hello", (m) => (feedSource = String(m.feed)));
+feed.on("hello", (m) => setSource(String(m.feed)));
 // Server chaos counters are per connection; keep a running total across reconnects.
 const chaosTotal = { dropped: 0, duplicated: 0, reordered: 0 };
 let chaosConn = { dropped: 0, duplicated: 0, reordered: 0 };
@@ -286,6 +370,13 @@ $("blackout").addEventListener("click", () => {
 $("kill").addEventListener("click", () => feed.simulateDrop());
 
 // ---------------------------------------------------------------- rendering of the panel
+
+/** "twelvedata" or "mock". Simulated prices are labelled next to the price, on every screen size. */
+function setSource(source?: string) {
+  if (!source) return;
+  feedSource = source;
+  $("simulated").hidden = source !== "mock";
+}
 
 const fmtPrice = (p: number) => p.toLocaleString("en-US", { maximumFractionDigits: p >= 100 ? 2 : p >= 1 ? 4 : 6, minimumFractionDigits: p >= 100 ? 2 : 0 });
 const fmtTime = (t: number) => new Date(t * 1000).toISOString().slice(11, 16) + " UTC";

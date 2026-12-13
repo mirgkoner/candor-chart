@@ -640,10 +640,15 @@ export class ChartEngine implements Engine {
     // Grid + price labels.
     const grid: number[] = [];
     const priceLabels: Prim[] = [];
+    // The last-price label and the countdown under it own their strip of the axis: a tick label
+    // that would sit behind them is left out (its grid line stays).
+    const last = bars[bars.length - 1];
+    const lastY = last ? Math.max(11, Math.min(ph - 11, ctx.y(last.close))) : NaN;
     for (const v of tk.values) {
       const y = Math.round(ctx.y(v));
       if (y < ctx.priceTop - 4 || y > ctx.priceTop + ctx.priceHeight + 4) continue;
       grid.push(0, y, w, y);
+      if (y > lastY - fs - 6 && y < lastY + 2 * fs + 12) continue;
       priceLabels.push({ t: "text", x: w + 8, y, text: formatPrice(v, tickDec), color: th.textMuted, size: fs, align: "left", baseline: "middle" });
     }
 
@@ -684,12 +689,11 @@ export class ChartEngine implements Engine {
     main.push({ t: "text", x: w + 6, y: ph + TIME_AXIS_H / 2, text: "UTC", color: th.textMuted, size: fs - 1, align: "left", baseline: "middle" });
 
     // Last price marker on the axis. Grey when the feed is stale: the number may be old.
-    const last = bars[bars.length - 1];
     const stale = this.isStale();
     if (last) {
       const y = ctx.y(last.close);
       const col = stale ? th.textMuted : last.close >= last.open ? th.up : th.down;
-      const yy = Math.max(11, Math.min(ph - 11, y));
+      const yy = lastY;
       if (y >= 0 && y <= ph) main.push({ t: "segments", stroke: col, width: 1, dash: [2, 3], data: [0, Math.round(y), w, Math.round(y)] });
       const arrow = y < 0 ? "▲ " : y > ph ? "▼ " : "";
       main.push({ t: "text", x: w + 4, y: yy, text: arrow + formatPrice(last.close, ctx.decimals), color: th.onAccent, size: fs, weight: 600, align: "left", baseline: "middle", bg: col, pad: 4 });
@@ -799,14 +803,19 @@ export class ChartEngine implements Engine {
       const col = bar.close >= bar.open ? th.up : th.down;
       const chg = ((bar.close - bar.open) / bar.open) * 100;
       const f = (v: number) => formatPrice(v, ctx.decimals);
-      const parts = [`O ${f(bar.open)}`, `H ${f(bar.high)}`, `L ${f(bar.low)}`, `C ${f(bar.close)}`, `${chg >= 0 ? "+" : ""}${chg.toFixed(2)}%`];
-      let x = 8 + this.measure(intervalLabel(this.tf), fs + 1, 600) + 12;
+      const ohl = [`O ${f(bar.open)}`, `H ${f(bar.high)}`, `L ${f(bar.low)}`];
+      const close = `C ${f(bar.close)}`;
+      const pct = `${chg >= 0 ? "+" : ""}${chg.toFixed(2)}%`;
+      const tag = bar.confirmed ? [] : ["unconfirmed"];
+      // Narrow plots drop detail before they let the legend run under the price axis.
+      const layouts = [[...ohl, close, pct, ...(bar.confirmed ? [] : ["live · unconfirmed"])], [...ohl, close, pct, ...tag], [close, pct, ...tag], [close, ...tag], [close]];
+      const x0 = 8 + this.measure(intervalLabel(this.tf), fs + 1, 600) + 12;
+      const widthOf = (parts: string[]) => parts.reduce((sum, s) => sum + this.measure(s, fs) + 10, 0);
+      const parts = layouts.find((l) => x0 + widthOf(l) <= w) ?? [];
+      let x = x0;
       for (const s of parts) {
-        out.push({ t: "text", x, y: 11, text: s, color: col, size: fs, align: "left", baseline: "middle" });
+        out.push({ t: "text", x, y: 11, text: s, color: s.includes("unconfirmed") ? th.textMuted : col, size: fs, align: "left", baseline: "middle" });
         x += this.measure(s, fs) + 10;
-      }
-      if (!bar.confirmed) {
-        out.push({ t: "text", x, y: 11, text: "live · unconfirmed", color: th.textMuted, size: fs, align: "left", baseline: "middle" });
       }
     }
 
