@@ -400,6 +400,27 @@ for (const b of document.querySelectorAll<HTMLButtonElement>("button[data-ema]")
 
 $("live").addEventListener("click", () => chart.scrollToLive());
 
+// The measurement anchor is the least obvious feature (tap a candle), so it gets a button too.
+// It pins 20 bars before the newest visible one; pressing again clears it.
+function pinAnchor(barsBack = 20) {
+  const v = chart.describe().visible;
+  if (!v) return false;
+  const tf = chart.getTimeframe();
+  chart.setAnchor(Math.max(v.from, v.to - barsBack * tf));
+  return true;
+}
+function renderPin() {
+  const on = chart.getAnchor() != null;
+  $("pin").setAttribute("aria-pressed", String(on));
+  $("pin").title = on ? "Clear the measurement anchor (Esc)" : "Measure live from 20 bars ago: change, duration, best and worst since then";
+}
+$("pin").addEventListener("click", () => {
+  if (chart.getAnchor() != null) chart.setAnchor(null);
+  else pinAnchor();
+  renderPin();
+});
+setInterval(renderPin, 500);
+
 // paper / ink: CSS variables for the page, setTheme for the chart, and the choice goes in the URL.
 const themeButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-theme-set]")];
 function renderTheme() {
@@ -581,7 +602,8 @@ function log(msg: string, cls?: "ok" | "warn") {
 function syncUrl() {
   const p = new URLSearchParams(location.search);
   p.set("symbol", symbol);
-  p.set("tf", String(chart.getTimeframe()));
+  const sec = chart.getTimeframe();
+  p.set("tf", TIMEFRAMES.find(([, s]) => s === sec)?.[0] ?? String(sec));
   const on = (Object.keys(chaos) as (keyof typeof chaos)[]).filter((k) => chaos[k] > 0);
   if (on.length) p.set("chaos", on.map((k) => `${k}:${chaos[k]}`).join(","));
   else p.delete("chaos");
@@ -602,7 +624,9 @@ async function start() {
       if (Object.hasOwn(chaos, k)) chaos[k as keyof typeof chaos] = Number(v) || 0;
     }
   }
-  const tf = Number(params.get("tf"));
+  // ?tf=1h or ?tf=3600: the label reads better in a shared link, seconds keep old links working.
+  const tfParam = params.get("tf") ?? "";
+  const tf = TIMEFRAMES.find(([label]) => label === tfParam.toLowerCase())?.[1] ?? Number(tfParam);
   if (TIMEFRAMES.some(([, s]) => s === tf)) chart.setTimeframe(tf);
   renderTimeframes();
   renderTheme();

@@ -80,6 +80,7 @@
   .tools { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; padding: 12px 18px 4px; }
   .group { display: flex; align-items: center; gap: 2px; }
   #view { margin-left: auto; }
+  #pin[aria-pressed="true"] { background: var(--accent); color: var(--bg); }
   #live::before { content: ""; border: 1.5px solid; width: 7px; height: 7px; border-radius: 50%; }
   #live[aria-pressed="true"] { background: #114434; color: #dcfff4; }
   #live[aria-pressed="true"]::before { border-color: #5ce5b6; background: #5ce5b6; }
@@ -297,6 +298,7 @@
     <div class="group" id="view" role="group" aria-label="Chart view">
       <button class="t" id="fit" aria-pressed="false" disabled title="Fit loaded history to the chart (Home)"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 7V3h4m8 0h4v4m0 6v4h-4M6 17H2v-4M6 10h8"/></svg>Fit</button>
       <button class="t" id="live" aria-pressed="false" disabled title="Return to the latest candle and restore your zoom (End)">Live</button>
+      <button class="t" id="pin" aria-pressed="false" title="Measure live from 20 bars ago: change, duration, best and worst since then"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M10 2v16M4 6h12"/><circle cx="10" cy="6" r="2"/></svg>Anchor</button>
     </div>
     </div>
     <dl class="tiles" id="tiles" hidden>
