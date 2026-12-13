@@ -5,6 +5,7 @@
 
 import type { ChartEvents, EngineOptions, Listener, ThemeInput } from "../core/api.js";
 import { ChartEngine, resolveTheme } from "../core/engine.js";
+import type { Overlay } from "../core/overlay.js";
 import type { Bar, FeedStats, Gap, Tick, UpdateResult } from "../core/types.js";
 import { createMeasureText, paint } from "../render/canvas.js";
 
@@ -67,6 +68,11 @@ export interface Chart {
   getAnchor(): number | null;
   /** Show the crosshair at a bar time (and price), or hide it with null. For syncing charts. */
   setCrosshair(time: number | null, price?: number): void;
+  /**
+   * Draw your own layer (an indicator, a marker) from the visible bars. The overlay appends
+   * display-list primitives; it gets no access to the store. Returns a function that removes it.
+   */
+  addOverlay(overlay: Overlay): () => void;
   /** Plain-data description of what the chart currently shows (see the engine). */
   describe(): Description;
   on<K extends keyof ChartEvents>(event: K, cb: Listener<ChartEvents[K]>): () => void;
@@ -546,6 +552,7 @@ export function createChart(container: HTMLElement, options: ChartOptions): Char
         background = engine.getTheme().background;
         wrapper.style.background = background;
       }, undefined),
+    addOverlay: (overlay) => act(() => engine.addOverlay(overlay), () => {}),
     setAnchor: (time) => act(() => engine.setAnchor(time), undefined),
     setCrosshair: (time, price) => act(() => engine.setCrosshair(time, price), undefined),
     getAnchor: () => (destroyed ? null : engine.getAnchor()),

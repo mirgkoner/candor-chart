@@ -5,4 +5,6 @@ export type { Chart, ChartOptions, ChartDebug, ResourceReport, Integrity, Descri
 export { ChartEngine } from "./core/engine.js";
 export type { Bar, Tick, UpdateResult, Gap, FeedStats, RejectReason } from "./core/types.js";
 export type { Theme, ThemeName, ThemeInput, ChartEvents, CrosshairInfo, EngineOptions } from "./core/api.js";
+export type { Overlay, OverlayContext } from "./core/overlay.js";
+export type { Prim, Scene, MeasureText } from "./core/scene.js";
 export { paint, createMeasureText } from "./render/canvas.js";

@@ -288,6 +288,34 @@ describe("ChartEngine history paging, volume pane and visible gaps", () => {
   });
 });
 
+describe("ChartEngine overlays", () => {
+  test("an overlay draws inside the plot clip from the visible bars, and its remover takes it out", () => {
+    const e = engine(300);
+    // A 20-bar moving average of the close: the kind of thing a host adds without touching the core.
+    const remove = e.addOverlay({
+      above(ctx, out) {
+        const pts: number[] = [];
+        for (let i = Math.max(19, ctx.from); i <= ctx.to; i++) {
+          let sum = 0;
+          for (let k = i - 19; k <= i; k++) sum += ctx.bars[k].close;
+          pts.push(ctx.x(i), ctx.y(sum / 20));
+        }
+        out.push({ t: "polyline", stroke: "#123456", width: 1.5, data: pts });
+      },
+    });
+    const main = e.render().main;
+    const at = main.findIndex((p) => p.t === "polyline" && p.stroke === "#123456");
+    assert.ok(at > main.findIndex((p) => p.t === "clip") && at < main.findIndex((p) => p.t === "unclip"), "drawn inside the clip");
+    const line = main[at] as Extract<Prim, { t: "polyline" }>;
+    const { from, to } = e.context();
+    assert.equal(line.data.length / 2, to - Math.max(19, from) + 1, "one point per visible bar, none for offscreen bars");
+
+    remove();
+    assert.ok(e.needsRender().main, "removing an overlay asks for a repaint");
+    assert.ok(!e.render().main.some((p) => p.t === "polyline" && p.stroke === "#123456"));
+  });
+});
+
 describe("ChartEngine render determinism", () => {
   test("same state gives the same display list", () => {
     const a = normalize(goldenScene());

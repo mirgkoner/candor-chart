@@ -1,44 +1,298 @@
-# Twelve Data Hackathon: domingo 13, full stack
+# Tape
 
-Reto: **gráficos de mercado en vivo** que se sientan fluidos para las personas y que los **agentes de IA puedan leer por API**. Se compara con TradingView. Individual, stack libre, IA permitida.
+A real-time candlestick chart written from scratch for the Twelve Data hackathon (13 Dec 2026).
+TypeScript, Canvas 2D, no runtime dependencies, no framework. 14.7 KB minified and gzipped.
 
-| Hora (GMT+4) | Hora España | Qué pasa |
-|---|---|---|
-| 12:12 | 09:12 | Dan el enunciado en el chat del evento |
-| 19:12 | 16:12 | **Entrega: código en un repo público de GitHub** |
-| 19:12–20:12 | 16:12–17:12 | Vídeo de demo de 2 minutos explicando el código, por el formulario que compartan |
+**Live demo:** https://tape-chart-15912.azurewebsites.net
 
-Ganadores en una semana como máximo. Piden **acceso completo para probar la solución**: URL desplegada que siga viva esa semana y README con instrucciones para levantarlo en local.
+| Page | What it shows |
+|---|---|
+| [`/`](https://tape-chart-15912.azurewebsites.net/) | Live crypto from the Twelve Data WebSocket. Open "Break the feed" to duplicate, reorder and drop ticks or cut the socket, for your tab only. |
+| [`/harness.html?run=1`](https://tape-chart-15912.azurewebsites.net/harness.html?run=1) | Test harness: 50 create/destroy cycles with a resource audit, a scripted feed with duplicates, late ticks and gaps, and a throughput run. |
+| [`/vanilla.html`](https://tape-chart-15912.azurewebsites.net/vanilla.html) | One `<script>` tag and about 15 lines. |
+| [`/embed.html`](https://tape-chart-15912.azurewebsites.net/embed.html) | The chart inside resizable iframes, as a WebView would host it. |
 
-## Arrancar
+The chart is the deliverable. The server in `server/` is a thin relay that keeps the API key off the
+client; it is not part of the library.
 
-```powershell
-npm install
-copy .env.example .env   # y pon TWELVEDATA_API_KEY
-npm run dev              # web en http://localhost:5173, API en :3000
+## Use it
+
+```ts
+import { createChart } from "./dist/lib/tape.esm.js";
+
+const chart = createChart(document.getElementById("chart")!, {
+  interval: 60,                         // base interval of the data you push, in seconds
+  timeframes: [60, 300, 900, 3600],     // derived locally from the base series
+  theme: "paper",                       // or "ink", or your own colours
+});
+
+chart.setHistory(bars);                 // [{ time, open, high, low, close, volume? }], time in UTC seconds
+socket.onmessage = (e) => {
+  const t = JSON.parse(e.data);
+  const result = chart.pushTick({ time: t.time, price: t.price, seq: t.seq });
+  // result.kind: "appended" | "updated" | "revised" | "inserted" | "replaced" | "rejected"
+};
+
+chart.on("gap", (g) => fetchBars(g.from, g.to).then((b) => chart.mergeHistory(b)));
+chart.on("needHistory", ({ before }) => fetchBarsBefore(before).then((b) => chart.mergeHistory(b)));
+
+chart.setTimeframe(3600);
+const left = chart.destroy();           // { listeners: 0, observers: 0, rafs: 0, timers: 0, canvases: 0 }
 ```
 
-Sin clave arranca con un feed simulado. En producción: `npm run build` y `npm start` (sirve la web y la API en el mismo puerto), o el `Dockerfile`.
+Without a bundler:
 
-## Arquitectura
+```html
+<script src="/dist/lib/tape.iife.js"></script>
+<script>
+  const chart = Tape.createChart(document.getElementById("chart"), { interval: 60 });
+</script>
+```
 
-- `server/feed.ts`: WebSocket de Twelve Data (`price` events), histórico REST (`time_series`) y feed simulado. **Si dan un feed propio, el adaptador nuevo va aquí.**
-- `server/store.ts`: agrega los ticks en velas OHLC (1s, 5s, 1m, 5m, 15m, 1h) en memoria.
-- `server/index.ts`: Fastify. REST, WebSocket `/ws` para la web y SSE `/api/stream` para agentes.
-- `server/agent-docs.ts`: `/llms.txt` y `/openapi.json` para que un agente descubra la API.
-- `web/src/App.tsx`: React + lightweight-charts. Recibe un snapshot y luego actualiza vela a vela.
+The container decides the size; the chart follows it with a `ResizeObserver`. Pass
+`autoSize: false` and call `resize(w, h)` if the host wants to drive it. For a chart inside a
+scrolling article on a phone, `touchScroll: "page"` leaves vertical swipes to the page.
 
-## API para agentes
+### API
 
-- `GET /api/symbols`
-- `GET /api/quote?symbol=BTC/USD`
-- `GET /api/candles?symbol=BTC/USD&interval=1m&limit=200`
-- `GET /api/stream?symbol=BTC/USD&interval=1s` (SSE)
-- `GET /llms.txt`, `GET /openapi.json`
+| Method | Notes |
+|---|---|
+| `setHistory(bars)` | Replaces everything. Bars are sorted, aligned to the interval and de-duplicated. |
+| `mergeHistory(bars)` | Backfill after a reconnect, or older pages. The view does not move. Returns bars inserted. |
+| `pushTick(tick)` / `pushBar(bar)` | Live updates. Always return an `UpdateResult`; nothing is dropped silently. |
+| `setTimeframe(seconds)` | Local aggregation, no network. The time at the centre of the plot stays there. |
+| `fitContent()`, `scrollToLive()` | |
+| `setAnchor(time \| null)`, `getAnchor()` | The pinned measurement, also set by clicking a candle. |
+| `setCrosshair(time \| null, price?)` | For syncing two charts. |
+| `setTheme("paper" \| "ink" \| {...})` | At runtime. |
+| `addOverlay({ below, above, overlay })` | Draw your own layer from the visible bars. Returns a remover. |
+| `stats()`, `gaps()`, `integrity()` | Counters: applied, duplicates, late, invalid, revised, gaps detected and filled. |
+| `describe()` | What is on screen, as data and as one plain-English paragraph. |
+| `on(event, cb)` | `update`, `gap`, `needHistory`, `crosshair`, `timeframe`. Returns an unsubscribe function. |
+| `resize(w, h)` | Only with `autoSize: false`. |
+| `destroy()` | Releases everything and returns what is left (all zeros). Later calls are no-ops. |
 
-## Ideas si sobra tiempo (por orden)
+Keyboard, when the chart has focus: arrows pan and zoom, `+`/`-` zoom, `Home` fits, `End` returns
+to live, `A` restores auto scale, `Esc` clears the measurement. Touch: one finger pans, two pinch,
+a tap puts the crosshair on a candle and pins a measurement there, a long press drags the crosshair.
 
-1. Servidor MCP (`/mcp`) con las mismas herramientas: es lo que más se nota en "legible por agentes".
-2. Varios gráficos a la vez y lista de símbolos con precio en vivo.
-3. Indicadores (SMA/EMA, VWAP) calculados en el servidor y expuestos también por API.
-4. Throttle con `requestAnimationFrame` en el cliente si el feed va muy rápido.
+An overlay is the extension point for indicators. This is a 20-bar moving average:
+
+```ts
+chart.addOverlay({
+  above(ctx, out) {
+    const pts = [];
+    for (let i = Math.max(19, ctx.from); i <= ctx.to; i++) {
+      let sum = 0;
+      for (let k = i - 19; k <= i; k++) sum += ctx.bars[k].close;
+      pts.push(ctx.x(i), ctx.y(sum / 20));
+    }
+    out.push({ t: "polyline", stroke: "#1d3fbf", width: 1.5, data: pts });
+  },
+});
+```
+
+## What happens to a messy feed
+
+The same set of events gives the same bars in any order and with any repetition. The property
+tests shuffle one set of ticks a few hundred ways and compare the output.
+
+| Event | Result |
+|---|---|
+| Duplicate (same `seq`, or same time and price) | `rejected: duplicate`, no repaint |
+| Out of order inside the forming bar | high and low widen; close moves only if the tick is the latest in time |
+| Late tick for a closed bar built from the stream | merged, counted as `revised` |
+| Late tick for a bar confirmed by history | `rejected: late` |
+| Late tick where no bar exists | inserts a bar, drawn as unconfirmed |
+| Tick that skips intervals | new bar, the gap is recorded and a `gap` event fires |
+| NaN, zero or negative price | `rejected: invalid` |
+| Reconnect | the host calls `mergeHistory()`; replayed ticks are duplicates; the view stays where it was |
+
+Rejected alternatives, and the bugs the tests found in the first version, are in
+[DECISIONS.md](DECISIONS.md).
+
+## Two things TradingView makes awkward
+
+**1. The chart tells you which candles to trust.** A bar built from a stream that may have lost
+ticks is drawn lighter than one confirmed by history, and the legend says so. Missing bars are a
+hatched slot labelled "3 missing", never a flat invented candle and never silently squeezed out. A
+higher-timeframe candle built from an incomplete set of minutes carries a small mark. When no update
+has arrived for five seconds the last price turns grey and the chart says "no data for 12s", so a
+dead feed does not look like a quiet market. The counters behind all this are in `integrity()`.
+
+In the demo, "Skip a minute" produces a gap, and you can watch it get hatched and then filled from
+history. Stream-built bars are confirmed about a minute after they close, when the server has
+reconciled them with Twelve Data's REST history.
+
+**2. A measurement that stays.** Click a candle to pin an anchor. From there to the live bar, or to
+the bar under the pointer, the chart shows the change in price and percent, the number of bars, the
+duration, and the best and worst excursion on the way. It updates with every tick and survives
+panning, zooming and timeframe switches. TradingView's measure tool is a drag that you redo each
+time; this one answers "how far has it moved since that candle, and how bad did it get in between"
+and keeps answering.
+
+Also: `describe()` returns the visible window as structured data plus a paragraph of text. The same
+output feeds an `aria-live` region for screen readers, lets the harness assert behaviour without
+reading pixels, and gives an AI agent something better than a screenshot.
+
+## Research: where users hit friction
+
+Before choosing what to build we read the issue trackers of Lightweight Charts, ECharts, uPlot and
+Highcharts, plus TradingView's own docs and blog. Reaction and comment counts are as of 13 Dec 2026.
+We found no usable Reddit or Hacker News threads, so nearly everything below comes from GitHub and
+vendor pages, where bug reports get few upvotes. Repetition over years counted for more than the
++1 count.
+
+**Dirty live data breaks charts by default.** In Lightweight Charts, an update older than the last
+bar throws "Cannot update oldest data". The reporter in
+[#592](https://github.com/tradingview/lightweight-charts/issues/592) says the data comes from a
+websocket he cannot change. The thread has 14 comments since 2020, several of them users pasting
+their own `safeUpdate` wrapper. Duplicate timestamps fail an assertion in `setData`
+([#1700](https://github.com/tradingview/lightweight-charts/issues/1700)). The
+[API docs](https://tradingview.github.io/lightweight-charts/docs/api/interfaces/ISeriesApi) now
+offer a `historicalUpdate` flag, so this is awkward rather than impossible. TradingView's Charting
+Library documents the same failures as
+[common datafeed issues](https://www.tradingview.com/charting-library-docs/latest/connecting_data/Datafeed-Issues/).
+Tape accepts out-of-order, duplicate and replayed updates without the caller sorting anything.
+
+**Gaps are either hidden or indistinguishable.** In
+[#1426](https://github.com/tradingview/lightweight-charts/issues/1426) a user disconnects,
+reconnects, and the chart draws the new data right next to the old.
+[#699](https://github.com/tradingview/lightweight-charts/issues/699), open since 2021 with 13
+comments, asks for a line that does not connect across missing values. uPlot users ask for the
+opposite, hiding off-hours ([#261](https://github.com/leeoniya/uPlot/issues/261)). Both are right:
+a closed market and missing data are different things and should look different.
+
+**The chart moves while you are reading history.** Four Lightweight Charts issues from 2023 to
+2026 describe the view jumping when bars arrive during a scroll or after `setData`
+([#1521](https://github.com/tradingview/lightweight-charts/issues/1521),
+[#1875](https://github.com/tradingview/lightweight-charts/issues/1875),
+[#1405](https://github.com/tradingview/lightweight-charts/issues/1405),
+[#2137](https://github.com/tradingview/lightweight-charts/issues/2137)). Price-axis width is a
+related complaint ([#1062](https://github.com/tradingview/lightweight-charts/issues/1062), 22
+comments). Here the view is anchored by time once you leave the live edge, and the axis width only
+grows.
+
+**Switching timeframe loses your place.** TradingView shipped a fix in November 2024 as an opt-in
+setting: ["you no longer need to scroll back to the point you were analyzing every time you switch
+intervals"](https://www.tradingview.com/blog/en/lock-chart-position-switch-intervals-48558). Here
+it is the default.
+
+**Touch is an afterthought.** On iOS the page cannot scroll past a chart
+([#1441](https://github.com/tradingview/lightweight-charts/issues/1441)). The crosshair needs a long
+press, and people asked for a way around it in 2019, 2022 and 2025
+([#138](https://github.com/tradingview/lightweight-charts/issues/138),
+[#1198](https://github.com/tradingview/lightweight-charts/issues/1198),
+[#1873](https://github.com/tradingview/lightweight-charts/issues/1873)). Hence `touchScroll: "page"`
+and the tap that parks the crosshair.
+
+**Teardown is unreliable in single-page apps.** React users hit errors from already-removed charts
+often enough to request an `isDisposed` flag
+([#1357](https://github.com/tradingview/lightweight-charts/issues/1357)). ECharts has had a "Memory
+Leaks" issue open since 2017 ([#7002](https://github.com/apache/echarts/issues/7002), 19 comments).
+`destroy()` here returns a count of what is left, and every method is a no-op afterwards.
+
+**Canvas charts are opaque to assistive tech.** The Lightweight Charts tutorial says it "does not
+have built-in accessibility attributes and behaviors"
+([source](https://tradingview.github.io/lightweight-charts/tutorials/a11y/intro)). Requests exist in
+three trackers and get little traction
+([#1440](https://github.com/tradingview/lightweight-charts/issues/1440),
+[uPlot #954](https://github.com/leeoniya/uPlot/issues/954),
+[ECharts #18256](https://github.com/apache/echarts/issues/18256)). Measured demand is low. We built
+`describe()` anyway because one function serves screen readers, tests and agents.
+
+**Measuring from an entry.** The evidence here is thinner. We found no complaints about
+TradingView's measure tool itself. What exists is a
+[community script](https://www.tradingview.com/script/qESQBE1u-Percentage-Change-Tool/) that shows
+live percent change from an entry price typed in by hand, and Lightweight Charts requests to plot a
+trade with entry, stop and target
+([#1449](https://github.com/tradingview/lightweight-charts/issues/1449)) and to inspect trade
+markers ([#1583](https://github.com/tradingview/lightweight-charts/issues/1583), 13 upvotes).
+
+**Data freshness.** Nobody files an issue asking for a staleness indicator, so this one is our own
+judgement. The Charting Library docs note that a new bar appears only after its first update
+arrives, which means a dead feed and a quiet market look the same. The closest request is a
+bar-close countdown ([#1345](https://github.com/tradingview/lightweight-charts/issues/1345)), which
+is also here.
+
+**Left out.** The most upvoted requests in Lightweight Charts are multiple panes
+([#50](https://github.com/tradingview/lightweight-charts/issues/50), 52 upvotes, shipped in v5),
+series markers ([#127](https://github.com/tradingview/lightweight-charts/issues/127)), draggable
+price lines ([#1086](https://github.com/tradingview/lightweight-charts/issues/1086)) and drawing
+tools ([#238](https://github.com/tradingview/lightweight-charts/issues/238)). That demand is real,
+and existing tools already meet it. A day was better spent on the failures every integrator patches
+by hand. Indicators are left to the overlay hook; a daily timeframe is left out because every
+timeframe is aggregated from 1-minute bars in the browser.
+
+**Size**, minified and gzipped, from the bundlephobia API on the same date: uPlot 1.6.32 is 21.9 KB,
+Lightweight Charts 5.4.0 is 62.4 KB, Highcharts 13.1.1 core is 101.9 KB, amCharts 5.25.1 core is
+132.0 KB, ECharts 6.1.0 is 368.0 KB. Tape is 14.7 KB, and does far less than any of them.
+
+## Architecture
+
+```
+src/core     data, update rules, scales, layout   ->  a display list (Scene)
+src/render   paints a display list on Canvas 2D
+src/dom      canvases, device pixel ratio, ResizeObserver, pointer/wheel/keys, frames, clock, destroy()
+```
+
+Dependencies point one way. The core has no DOM, no timers and no clock: `npm run typecheck:core`
+compiles it without the DOM library, and `test/purity.test.ts` fails if a core file reads the time,
+uses randomness or imports a package. The host passes in the time (`setNow`) and a text-measuring
+function.
+
+The core does not draw. It returns `{ main: Prim[], overlay: Prim[] }`, a short list of batched
+primitives (`rects`, `segments`, `polyline`, `text`, `hatch`, `clip`). 5,000 candles are four to
+eight primitives. `test/golden/scene.json` pins that list for a fixed state.
+
+### Porting to Flutter
+
+| Piece | Web | Flutter |
+|---|---|---|
+| Core (`src/core`, about 1,700 lines) | TypeScript | Translate to Dart line by line: plain classes, arrays and arithmetic, nothing else |
+| Painter (`src/render/canvas.ts`) | Canvas 2D | `CustomPainter.paint` walking the same display list: `drawRect`, `drawPoints`, `drawPath`, `TextPainter` |
+| Text measurement | `ctx.measureText` with a cache | `TextPainter.layout` |
+| Input | Pointer Events, wheel, keys | `GestureDetector` / `Listener` calling the same engine methods (`pointerDown`, `pinch`, `tap`, `wheel`) |
+| Clock and frames | `setInterval`, `requestAnimationFrame` | `Ticker`; repaint when `needsRender()` says so |
+| Conformance | `test/golden/scene.json` | The Dart core must produce the same JSON for the same inputs |
+
+Short of a port, the chart runs today inside a WebView: `embed.html` is that case.
+
+## Data hygiene
+
+- Bars live in a private store inside the `createChart` closure. Nothing goes on `window`, in
+  `data-*` attributes or in DOM text. The script build exposes one global, `Tape.createChart`.
+- Each frame touches only the visible bars. `describe()` and the `crosshair` event return the
+  visible window or a single bar, never the series.
+- The demo loads 1,500 one-minute bars and pages further back only when the view needs them.
+- `destroy()` drops the data along with everything else.
+
+What this does not do: stop someone from reading the data. Anything a browser can draw, its user
+can copy from the network tab or the canvas. Obfuscating it client-side would be theatre. Real
+control sits on the server: send only the range and resolution the view needs, authenticate, rate
+limit. The relay here keeps the API key server-side and serves bounded pages; it has no
+authentication because it is a demo.
+
+## Run it
+
+```
+npm install
+npm run build
+npm start          # http://localhost:3000, simulated feed unless TWELVEDATA_API_KEY is set in .env
+npm test           # 68 tests: update rules, aggregation, scales, engine, golden display list, purity
+```
+
+`npm run dev` rebuilds on change. The simulated feed is labelled as such in the page.
+
+The relay exposes `/ws` (ticks, with a per-connection chaos mode), `/api/history`, `/api/symbols`,
+`/api/quote`, `/api/stream` (SSE), `/api/health`, and describes itself at `/llms.txt` and
+`/openapi.json`.
+
+## About this build
+
+One day, one person, and an AI coding agent (Claude Code) that wrote most of the code under
+direction. The session transcripts are available to the organisers. The first commit predates the
+brief and used React with Lightweight Charts; it was deleted the moment the brief said to build
+our own, and the history shows that.
+
+MIT licence.
