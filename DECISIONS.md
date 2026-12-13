@@ -15,7 +15,7 @@ src/dom     browser glue: canvases, DPR, ResizeObserver, pointer/touch/wheel/key
 - **The core has no DOM, no timers and no clock.** `npm run typecheck:core` compiles `src/core` with `lib: ["ES2022"]` and no `@types/*`. If core code touches `window`, `document` or `setTimeout`, the build fails. `Date.now()` and `Math.random()` do compile under that config, so `test/purity.test.ts` scans the core for them (and for any package import in `src/`). The portability guarantee is something you can run.
 - **Time is injected.** The core never reads the clock; the platform calls `setNow(seconds)` once a second and before each live update. That keeps the core deterministic (tests replay exact scenarios) and makes the stale-feed logic portable.
 - **Text measurement is injected.** `measureText(text, size, weight)` is passed in; Canvas measures in the browser, a Flutter port would use `TextPainter`.
-- **The core outputs a display list, not draw calls.** `Scene = { main: Prim[], overlay: Prim[] }`, with batched primitives (`rects`, `segments`, `polyline`, `text`, `hatch`, `clip`). The Canvas painter is ~150 lines and is the only thing a Flutter port rewrites (`CustomPainter.paint` walking the same list). `test/golden/scene.json` pins the display list for a fixed state: it is the conformance test for any port.
+- **The core outputs a display list, not draw calls.** `Scene = { main: Prim[], overlay: Prim[] }`, with batched primitives (`rects`, `segments`, `polyline`, `text`, `hatch`, `clip`). The Canvas painter is about 300 lines and is the only thing a Flutter port rewrites (`CustomPainter.paint` walking the same list). `test/golden/scene.json` pins the display list for a fixed state: it is the conformance test for any port.
 
 **Tried / rejected**
 - *One object per candle in the display list.* Rejected: thousands of allocations per frame. Primitives are batched by colour, so 5,000 candles are 4 to 8 draw calls.
@@ -30,17 +30,22 @@ Principle: **merging is commutative and idempotent.** The same set of events, in
 
 | Event | Rule | Why |
 |---|---|---|
-| Invalid (NaN, price ≤ 0) | rejected `invalid` | never draw garbage |
+| Invalid (NaN, price ≤ 0, high below low) | rejected `invalid`; malformed history bars are dropped and counted too | never draw garbage |
 | Duplicate (same `seq`, or same time and price) | rejected `duplicate`, no repaint | reconnect replays and at-least-once delivery are normal |
 | Out of order inside the forming bar | high = max, low = min; close moves only if it is the latest tick in time, open only if it is the earliest | close means "last price in time", not "last message received" |
 | Late tick for a closed bar that is still provisional | merged with the same rule, counted as `revised` | the stream built that bar; late data improves it |
 | Late tick for a bar confirmed by history | rejected `late` | REST history is the truth for that bar; one late tick must not overwrite it |
+| Tick for the bar the last history load left open | merged, also after newer bars exist, until a later load confirms it | history usually ends in a bar that is still forming; accepting ticks for it only while it was the newest bar made the result depend on arrival order |
+| Tick older than the first bar of loaded history | rejected `late` | history marks where the data starts; inserting made a phantom bar and one enormous gap |
+| Sequence number goes back while time goes forward | the duplicate window is cleared | the source restarted its counter; fresh ticks must not be rejected as replays |
 | Late tick for a slot with no bar (inside a gap) | inserts a provisional bar, drawn as unconfirmed | rejecting it made the result depend on which bar got ticks first; history replaces it later |
 | Two ticks with the same time | ordered by (time, seq, price) | a deterministic tie-break keeps merging commutative |
 | Tick that skips one or more intervals | new bar, gap recorded, `gap` event | the host can backfill; until then the gap is drawn, never hidden |
 | History (`setHistory`, `mergeHistory`) | authoritative, replaces live-built bars, fills gaps | REST bars are complete, the stream may have missed ticks |
 
-Every update returns an `UpdateResult` (`appended`, `updated`, `revised`, `replaced`, `rejected` + reason) and emits an `update` event, and the counters are in `stats()`. **Nothing is dropped silently.**
+Every update returns an `UpdateResult` (`appended`, `updated`, `revised`, `inserted`, `replaced`, `rejected` + reason) and emits an `update` event, and the counters are in `stats()`. **Nothing is dropped silently.**
+
+**Known limit.** A tick replayed over the bar that history left open cannot be told apart from a new one if its id has left the duplicate window. Open, high and low are safe (min and max are idempotent) and the close converges on the latest tick, but a feed with per-tick volume would count that volume twice. A host with such a feed should load history up to the last closed bar and let ticks build the open one.
 
 **Tried / rejected**
 - *Throw on out-of-order data* (what Lightweight Charts does: "Cannot update oldest data"). Rejected: in a live feed that turns a network hiccup into a crash. We absorb, count and report.
@@ -52,7 +57,7 @@ Every update returns an `UpdateResult` (`appended`, `updated`, `revised`, `repla
 - **Index-based axis** (each bar one slot), like trading charts, so weekends and closed sessions don't leave holes. Missing bars that *should* exist (crypto trades 24/7) are drawn as hatched markers, so the compression is never a lie.
 - **Following live vs looking at the past.** When the newest bar is on screen, new bars scroll the view. When the user has panned into the past, nothing moves: the view is anchored by time, also when older bars are inserted before it (backfill, older pages). A label shows "N new bars · back to live".
 - **Zoom** keeps the bar under the cursor fixed. When following live it anchors on the newest bar instead, so zooming never throws the live edge off screen.
-- **Timeframe switching is local.** Only the base interval (1m) is stored. 5m, 15m, 1h and 4h are derived (`TimeframeView`), rebuilt fully when history changes and only in the newest bucket when a tick arrives. Switching needs no network request, a tick moves the 1m and the 1h candle consistently, and the time under the centre of the plot stays in the centre.
+- **Timeframe switching is local.** Only the base interval (1m) is stored. 5m, 15m, 1h and 4h are derived (`TimeframeView`), rebuilt fully when history changes and only in the newest bucket when a tick arrives (plus a shallow copy of the array, so readers of the old one keep a consistent snapshot). Switching needs no network request, a tick moves the 1m and the 1h candle consistently, and the time under the centre of the plot stays in the centre.
 - **Older history is requested by the chart, not guessed by the host.** `needHistory` fires whenever the oldest loaded bar is on screen or within 20 bars of it, whatever put it there: a drag, a zoom, a coarser timeframe, a bigger container, a short first page. It fires once per oldest bar, and again by itself after `mergeHistory()` if the edge is still visible, so pages load one at a time until the view is full. The first version only checked on drag and zoom, and switching to 4h showed 21 candles and stayed that way.
 - **No layout jumps.** The price axis width only grows (a ratchet), and resets on new history or timeframe. Price labels use a monospace stack for digits, so the last price doesn't jitter horizontally on every tick.
 
@@ -125,6 +130,8 @@ From comparing TradingView / Lightweight Charts, Highcharts Stock, amCharts 5, E
   - Late ticks for missing slots made results order-dependent (see the rules table).
   - Equal-time ticks were resolved by arrival order.
   - The duplicate window was too small: 64 ids, now 1,024 (about 17 minutes at 1 event per second).
+- An independent review of the first complete version (a second agent, read-only, told to break it) found sixteen more. The two worst: squeezing the manual price scale far enough made the tick step smaller than float resolution and the label loop never ended, freezing the tab; and wiring two charts together with `on("crosshair")` and `setCrosshair()` recursed until the stack overflowed, because the setter emitted the event it was reacting to. Also: the stale label stopped counting once the bar countdown ran out, a bar without volume followed by a tick with volume produced NaN, hiding and showing the container jumped back to live, and the anchor's reference price changed with the timeframe. All are fixed and each has a test in `test/review.test.ts`.
+- Opacity used to be baked into colour strings (`up + "40"`), which silently broke any theme colour that was not `#rrggbb`. Primitives now carry `alpha` as a number, which is also what a Flutter painter wants.
 - A double-click is reported by the browser as two clicks first, and each click set the anchor, so "double-click to go live" never worked. The engine now undoes the anchor changes made by the two taps that make up a double-click.
 
 ## 8. Look

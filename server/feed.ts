@@ -21,12 +21,24 @@ export interface FeedStatus {
  * The `timestamp` in TD price events is the bar minute, not the trade instant, so the caller
  * stamps each tick with its arrival time.
  */
-export function twelveDataFeed(apiKey: string, onPrice: PriceHandler, onFail: (symbols: string[]) => void, log: (m: string) => void) {
+export function twelveDataFeed(
+  apiKey: string,
+  h: {
+    onPrice: PriceHandler;
+    /** Symbols the plan refused to stream. */
+    onFail: (symbols: string[]) => void;
+    /** The socket came back after a drop: whatever happened meanwhile is missing from the stream. */
+    onReconnect: () => void;
+    log: (m: string) => void;
+  },
+) {
+  const { onPrice, onFail, log } = h;
   let ws: WebSocket | null = null;
   let heartbeat: NodeJS.Timeout | undefined;
   let retry: NodeJS.Timeout | undefined;
   let attempt = 0;
   let closed = false;
+  let everOpen = false;
   const st: FeedStatus = { connected: false, reconnects: 0, lastEventAt: null, subscribed: [], failed: [] };
   const wanted = new Set<string>();
   const failed = new Set<string>();
@@ -42,9 +54,13 @@ export function twelveDataFeed(apiKey: string, onPrice: PriceHandler, onFail: (s
       st.connected = true;
       log(`[td] connected, subscribing ${[...wanted].join(",") || "(none yet)"}`);
       subscribe([...wanted]);
+      if (everOpen) h.onReconnect();
+      everOpen = true;
       heartbeat = setInterval(() => send({ action: "heartbeat" }), 10_000);
     });
     ws.on("message", (raw) => {
+      // A frame already in flight when we closed must not count as a live price.
+      if (closed) return;
       let m: any;
       try {
         m = JSON.parse(raw.toString());
@@ -150,18 +166,20 @@ const parseUtc = (s: string) => Math.floor(Date.parse(s.length <= 10 ? `${s}T00:
 
 // ---------------------------------------------------------------- mock
 
+// Ballpark levels (December 2026) so a simulated chart has a believable scale. Only used when no
+// real price was ever seen: after a fallback the simulator continues from the last real price.
 const BASE: Record<string, number> = {
-  "BTC/USD": 92000,
-  "ETH/USD": 3200,
-  "SOL/USD": 140,
-  "XRP/USD": 2.1,
-  "DOGE/USD": 0.14,
-  "ADA/USD": 0.42,
-  "LTC/USD": 85,
-  "AVAX/USD": 14,
-  "LINK/USD": 14,
-  "BNB/USD": 880,
-  "EUR/USD": 1.16,
+  "BTC/USD": 48000,
+  "ETH/USD": 1500,
+  "SOL/USD": 58,
+  "XRP/USD": 0.79,
+  "DOGE/USD": 0.049,
+  "ADA/USD": 0.125,
+  "LTC/USD": 40,
+  "AVAX/USD": 5.8,
+  "LINK/USD": 7.2,
+  "BNB/USD": 450,
+  "EUR/USD": 1.08,
 };
 /** Per-minute volatility (log return std dev). */
 const volOf = (symbol: string) => (symbol.includes("/USD") && !symbol.startsWith("EUR") ? 0.0009 : 0.00012);
@@ -224,6 +242,10 @@ export function mockFeed(onPrice: PriceHandler) {
       timers.set(symbol, setTimeout(() => step(symbol), r() * 1000));
     },
     has: (symbol: string) => timers.has(symbol),
+    stop(symbol: string) {
+      clearTimeout(timers.get(symbol));
+      timers.delete(symbol);
+    },
     close() {
       timers.forEach(clearTimeout);
       timers.clear();

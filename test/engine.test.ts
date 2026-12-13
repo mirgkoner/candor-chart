@@ -22,14 +22,14 @@ function engine(nBars = 500) {
   return e;
 }
 
-/** Fills used for candle bodies (confirmed and provisional, up and down). Volume bars use other fills. */
-const alpha = Math.round(DEFAULT_THEME.provisionalAlpha * 255).toString(16).padStart(2, "0");
-const BODY_FILLS = new Set([DEFAULT_THEME.up, DEFAULT_THEME.down, DEFAULT_THEME.up + alpha, DEFAULT_THEME.down + alpha]);
+/** Candle bodies are rects in the up or down colour at full or provisional opacity; volume bars are fainter. */
+const BODY_FILLS = new Set([DEFAULT_THEME.up, DEFAULT_THEME.down]);
+const BODY_ALPHAS = new Set([1, DEFAULT_THEME.provisionalAlpha]);
 
 function candleBodies(scene: Scene): number[][] {
   const out: number[][] = [];
   for (const p of scene.main) {
-    if (p.t !== "rects" || !BODY_FILLS.has(p.fill)) continue;
+    if (p.t !== "rects" || !BODY_FILLS.has(p.fill) || !BODY_ALPHAS.has(p.alpha ?? 1)) continue;
     for (let i = 0; i < p.data.length; i += 4) out.push([p.data[i], p.data[i + 1], p.data[i + 2], p.data[i + 3]]);
   }
   return out;

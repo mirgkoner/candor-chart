@@ -69,7 +69,8 @@ export type Listener<T> = (payload: T) => void;
 /** Gesture input in CSS pixels relative to the chart's top-left corner. */
 export interface GestureInput {
   pointerDown(x: number, y: number): void;
-  pointerMove(x: number, y: number, buttons: number): void;
+  /** `crosshair: false` moves without showing the crosshair (a finger that is panning). */
+  pointerMove(x: number, y: number, buttons: number, crosshair?: boolean): void;
   pointerUp(): void;
   pointerLeave(): void;
   /** deltaY > 0 zooms out. deltaX pans. */
@@ -78,7 +79,7 @@ export interface GestureInput {
   pinch(x: number, scale: number): void;
   doubleClick(x: number, y: number): void;
   /** Click or tap without movement. */
-  tap(x: number, y: number, shift: boolean): void;
+  tap(x: number, y: number): void;
   key(key: string, shift: boolean): boolean;
 }
 

@@ -4,7 +4,7 @@
 import type { ChartEvents, CrosshairInfo, Engine, EngineOptions, Listener, Theme, ThemeInput } from "./api.js";
 import type { Bar, FeedStats, Gap, Tick, UpdateResult } from "./types.js";
 import type { MeasureText, Prim, Scene } from "./scene.js";
-import { Series } from "./series.js";
+import { Series, align } from "./series.js";
 import { TimeframeView, type AggregatedBar } from "./aggregate.js";
 import * as ts from "./timescale.js";
 import { decimalsFor, formatPrice, padRange, priceDecimals, priceToY, ticks, yToPrice, type PriceRange } from "./pricescale.js";
@@ -66,6 +66,8 @@ const TIME_AXIS_H = 26;
 const VOLUME_FRACTION = 0.16;
 /** Ask for older history when fewer than this many bars remain to the left of the plot. */
 const NEED_HISTORY_BARS = 20;
+/** Pixels of drag on the price axis before the scale becomes manual. */
+const PRICE_DRAG_SLOP = 3;
 const LEGEND_H = 22;
 const MIN_AXIS_W = 56;
 
@@ -90,7 +92,7 @@ export class ChartEngine implements Engine {
   private lastRange: PriceRange = { min: 0, max: 1 };
 
   private pointer: { x: number; y: number } | null = null;
-  private drag: { region: Region; lastX: number; lastY: number; moved: boolean } | null = null;
+  private drag: { region: Region; lastX: number; lastY: number; travel: number } | null = null;
   private dirtyMain = true;
   private dirtyOverlay = true;
   private requestedHistoryBefore = Infinity;
@@ -105,7 +107,12 @@ export class ChartEngine implements Engine {
   private pill: { x: number; y: number; w: number; h: number } | null = null;
   /** Measurement anchor: bar open time at the current base data, or null. */
   private anchor: number | null = null;
+  /** Anchor value before each of the last two taps, to undo them when they turn out to be a double-click. */
   private anchorBeforeTaps: (number | null)[] = [];
+  /** Taps that did not touch the anchor since the last one that did. */
+  private tapsSinceRecord = 0;
+  /** False until the first non-empty size: only that one resets the view to live. */
+  private sized = false;
   readonly staleAfter: number;
   private listeners = new Map<keyof ChartEvents, Set<Listener<never>>>();
   private destroyed = false;
@@ -113,7 +120,9 @@ export class ChartEngine implements Engine {
   constructor(opts: EngineOptions) {
     this.base = new Series(opts.interval);
     this.tf = opts.interval;
-    this.timeframes = (opts.timeframes ?? [opts.interval]).filter((t) => t % opts.interval === 0);
+    this.timeframes = [...(opts.timeframes ?? [opts.interval])];
+    const bad = this.timeframes.find((t) => !(t > 0) || t % opts.interval !== 0);
+    if (bad !== undefined) throw new Error(`timeframe ${bad}s is not a multiple of the base interval ${opts.interval}s`);
     if (!this.timeframes.includes(opts.interval)) this.timeframes.unshift(opts.interval);
     this.theme = resolveTheme(opts.theme);
     this.measure = opts.measureText;
@@ -140,6 +149,8 @@ export class ChartEngine implements Engine {
       this.wasStale = stale;
       this.invalidate();
     }
+    // "no data for Ns" counts up every second, also after the bar countdown has run out.
+    if (stale) this.dirtyMain = true;
     const cd = this.countdown();
     if (cd !== this.lastCountdown) {
       this.lastCountdown = cd;
@@ -153,7 +164,8 @@ export class ChartEngine implements Engine {
   }
 
   private countdown(): string {
-    const last = this.bars()[this.bars().length - 1];
+    const bars = this.bars();
+    const last = bars[bars.length - 1];
     if (!last || !this.now) return "";
     const left = Math.ceil(last.time + this.tf - this.now);
     if (left <= 0 || left > this.tf) return "";
@@ -167,14 +179,23 @@ export class ChartEngine implements Engine {
   // ---------------------------------------------------------------- data
 
   setHistory(bars: readonly Bar[]) {
+    if (this.destroyed) return;
     this.base.setHistory(bars);
+    // New data, usually a new symbol: nothing tied to the old prices or the old feed survives.
     this.requestedHistoryBefore = Infinity;
+    this.manualRange = null;
+    this.newBarsWhileAway = 0;
+    this.anchor = null;
+    this.anchorBeforeTaps = [];
+    this.lastLiveAt = 0;
+    this.wasStale = false;
     this.axisW = MIN_AXIS_W;
     this.view = ts.liveView(this.bars().length, this.view.spacing);
     this.invalidate();
   }
 
   mergeHistory(bars: readonly Bar[]): number {
+    if (this.destroyed) return 0;
     let n = 0;
     this.keepAnchor(() => (n = this.base.mergeHistory(bars)));
     this.invalidate();
@@ -198,12 +219,15 @@ export class ChartEngine implements Engine {
       if (this.wasStale) this.wasStale = false;
       this.invalidate();
     }
-    this.emit("update", r);
+    // Build the gap before any listener runs: a listener may destroy the chart.
+    let gap: Gap | null = null;
     if (r.kind === "appended" && r.gapBars > 0) {
-      const b = this.base.at(r.index)!;
+      const t = this.base.at(r.index)!.time;
       const i = this.base.interval;
-      this.emit("gap", { from: b.time - r.gapBars * i, to: b.time - i, bars: r.gapBars });
+      gap = { from: t - r.gapBars * i, to: t - i, bars: r.gapBars };
     }
+    this.emit("update", r);
+    if (gap) this.emit("gap", gap);
     return r;
   }
 
@@ -227,8 +251,8 @@ export class ChartEngine implements Engine {
       this.view = { ...this.view, rightIndex: after.length - 1 + offset };
       this.newBarsWhileAway = 0;
     } else if (anchorTime !== undefined) {
-      this.view = { ...this.view, rightIndex: lowerBound(after, anchorTime) + frac };
-      if (after.length && after[after.length - 1].time > lastBefore) this.newBarsWhileAway += after.length - lowerBound(after, lastBefore) - 1;
+      this.view = { ...this.view, rightIndex: indexAtOrAfter(after, anchorTime) + frac };
+      if (after.length && after[after.length - 1].time > lastBefore) this.newBarsWhileAway += after.length - indexAtOrAfter(after, lastBefore) - 1;
     }
   }
 
@@ -245,7 +269,7 @@ export class ChartEngine implements Engine {
     const after = this.bars();
     if (following || centreTime === undefined) this.view = ts.liveView(after.length, this.view.spacing);
     else {
-      const i = lowerBound(after, Math.floor(centreTime / seconds) * seconds);
+      const i = indexAtOrAfter(after, Math.floor(centreTime / seconds) * seconds);
       this.view = { ...this.view, rightIndex: i + (w / 2) / this.view.spacing };
     }
     this.manualRange = null;
@@ -286,10 +310,13 @@ export class ChartEngine implements Engine {
 
   setSize(width: number, height: number) {
     if (width === this.width && height === this.height) return;
-    const first = this.width === 0;
     this.width = Math.max(0, width);
     this.height = Math.max(0, height);
-    if (first) this.view = ts.liveView(this.bars().length, this.view.spacing);
+    // A container that is hidden (0 x 0) and shown again keeps the place the user was looking at.
+    if (!this.sized && this.width > 0 && this.height > 0) {
+      this.sized = true;
+      this.view = ts.liveView(this.bars().length, this.view.spacing);
+    }
     this.invalidate();
   }
 
@@ -310,7 +337,9 @@ export class ChartEngine implements Engine {
   }
 
   private setView(v: ts.TimeView) {
-    this.view = ts.clampView(v, this.plotW(), this.bars().length);
+    const n = this.bars().length;
+    this.view = ts.clampView(v, this.plotW(), n);
+    if (ts.isFollowingLive(this.view, this.plotW(), n)) this.newBarsWhileAway = 0;
     this.invalidate();
   }
 
@@ -336,27 +365,38 @@ export class ChartEngine implements Engine {
   }
 
   pointerDown(x: number, y: number) {
-    this.drag = { region: this.region(x, y), lastX: x, lastY: y, moved: false };
+    this.drag = { region: this.region(x, y), lastX: x, lastY: y, travel: 0 };
   }
 
-  pointerMove(x: number, y: number, buttons: number) {
+  pointerMove(x: number, y: number, buttons: number, crosshair = true) {
     if (this.drag && buttons) {
       const dx = x - this.drag.lastX;
       const dy = y - this.drag.lastY;
       this.drag.lastX = x;
       this.drag.lastY = y;
-      if (Math.abs(dx) + Math.abs(dy) > 0) this.drag.moved = true;
+      this.drag.travel += Math.abs(dx) + Math.abs(dy);
       if (this.drag.region === "plot") {
         this.setView(ts.pan(this.view, dx));
         if (this.manualRange && dy) this.shiftPrice(dy);
       } else if (this.drag.region === "time") {
         this.setView(ts.zoomAt(this.view, this.plotW(), Math.exp(dx * 0.01), this.plotW()));
-      } else if (this.drag.region === "price") {
+      } else if (this.drag.region === "price" && this.drag.travel > PRICE_DRAG_SLOP) {
+        // A click on the axis that slips a pixel must not switch the scale to manual.
         this.scalePrice(Math.exp(dy * 0.008));
       }
     }
-    this.pointer = { x, y };
+    this.pointer = crosshair ? { x, y } : null;
     this.dirtyOverlay = true;
+    if (this.listeners.get("crosshair")?.size) this.emit("crosshair", this.crosshairInfo());
+  }
+
+  /** What is under the pointer, or null when it is outside the plot. */
+  private crosshairInfo(): CrosshairInfo | null {
+    const p = this.pointer;
+    const w = this.plotW();
+    if (!p || p.x < 0 || p.x >= w || p.y < 0 || p.y >= this.plotH()) return null;
+    const bar = this.bars()[Math.round(ts.xToIndex(p.x, this.view, w))];
+    return { x: p.x, y: p.y, price: this.context().price(p.y), bar, confirmed: bar?.confirmed, time: bar?.time };
   }
 
   pointerUp() {
@@ -364,10 +404,11 @@ export class ChartEngine implements Engine {
   }
 
   pointerLeave() {
+    const had = this.pointer !== null;
     this.pointer = null;
     this.drag = null;
     this.dirtyOverlay = true;
-    this.emit("crosshair", null);
+    if (had) this.emit("crosshair", null);
   }
 
   wheel(x: number, _y: number, deltaX: number, deltaY: number, ctrl: boolean) {
@@ -391,7 +432,8 @@ export class ChartEngine implements Engine {
     else {
       // The platform reports both clicks of a double-click as taps first. Undo what those taps
       // did to the anchor, then: clear an existing anchor, or jump back to live.
-      const before = this.anchorBeforeTaps.length >= 2 ? this.anchorBeforeTaps[this.anchorBeforeTaps.length - 2] : this.anchor;
+      // Only if both clicks landed on candles; otherwise the record belongs to older taps.
+      const before = this.anchorBeforeTaps.length === 2 && this.tapsSinceRecord === 0 ? this.anchorBeforeTaps[0] : this.anchor;
       this.anchorBeforeTaps = [];
       if (before !== null) this.anchor = null;
       else {
@@ -403,7 +445,8 @@ export class ChartEngine implements Engine {
   }
 
   /** A click or tap without movement. Sets the measurement anchor, or jumps to live from the pill. */
-  tap(x: number, y: number, _shift = false) {
+  tap(x: number, y: number) {
+    this.tapsSinceRecord++;
     const p = this.pill;
     if (p && x >= p.x && x <= p.x + p.w && y >= p.y && y <= p.y + p.h) return this.scrollToLive();
     if (this.region(x, y) !== "plot") return;
@@ -411,22 +454,37 @@ export class ChartEngine implements Engine {
     const i = Math.round(ts.xToIndex(x, this.view, this.plotW()));
     if (i < 0 || i >= bars.length) return;
     this.anchorBeforeTaps = [...this.anchorBeforeTaps.slice(-1), this.anchor];
-    this.setAnchor(bars[i].time);
+    this.tapsSinceRecord = 0;
+    this.anchor = bars[i].time;
+    this.invalidate();
   }
 
-  /** Show the crosshair at a bar time, at `price` or at that bar's close. null hides it. */
+  /**
+   * Show the crosshair at a bar time, at `price` or at that bar's close. null hides it.
+   * Never emits `crosshair`: that event reports the user's pointer, so two charts can drive each
+   * other with on("crosshair") + setCrosshair() without feeding back.
+   */
   setCrosshair(time: number | null, price?: number) {
     const bars = this.bars();
-    if (time === null || !bars.length) return this.pointerLeave();
-    const i = lowerBound(bars, Math.floor(time / this.tf) * this.tf);
+    this.dirtyOverlay = true;
+    if (time === null || !bars.length) {
+      this.pointer = null;
+      return;
+    }
+    const i = indexAtOrAfter(bars, Math.floor(time / this.tf) * this.tf);
     const ctx = this.context();
     this.pointer = { x: ctx.x(i), y: ctx.y(price ?? bars[i].close) };
-    this.dirtyOverlay = true;
   }
 
-  /** Pin a measurement anchor at a bar time (any timeframe), or clear it with null. */
+  /**
+   * Pin a measurement anchor at a bar time, or clear it with null. A time outside the loaded
+   * data snaps to the nearest bar; getAnchor() returns the bar actually used.
+   */
   setAnchor(time: number | null) {
-    this.anchor = time;
+    this.anchorBeforeTaps = [];
+    const n = this.base.length;
+    if (time === null || !n) this.anchor = null;
+    else this.anchor = this.base.at(Math.min(n - 1, this.base.lowerBound(align(time, this.base.interval))))!.time;
     this.invalidate();
   }
   getAnchor() {
@@ -437,11 +495,13 @@ export class ChartEngine implements Engine {
   measureFrom(to: number) {
     const bars = this.bars();
     if (this.anchor === null || !bars.length) return null;
-    const a = Math.min(bars.length - 1, lowerBound(bars, Math.floor(this.anchor / this.tf) * this.tf));
+    const a = indexAtOrAfter(bars, Math.floor(this.anchor / this.tf) * this.tf);
     const b = Math.max(0, Math.min(bars.length - 1, to));
     const lo = Math.min(a, b);
     const hi = Math.max(a, b);
-    const ref = bars[a].close;
+    // The reference is the close of the anchored base bar, so the reading does not change with
+    // the timeframe: on 1h the anchor sits in a bucket, but still means that minute's close.
+    const ref = this.base.at(this.base.indexOf(this.anchor))?.close ?? bars[a].close;
     let best = -Infinity;
     let worst = Infinity;
     for (let i = lo; i <= hi; i++) {
@@ -501,7 +561,7 @@ export class ChartEngine implements Engine {
       if (provisional > 1) text.push(`${provisional} visible bars are built from the live stream and not yet confirmed by history.`);
       if (stale) text.push(`The feed is stale: no update for ${Math.floor(this.now - this.lastLiveAt)} seconds.`);
       if (anchor) text.push(`Since the anchor at ${fullTime(anchor.fromTime, this.tf)}: ${anchor.changePct >= 0 ? "+" : ""}${anchor.changePct.toFixed(2)}%, best ${anchor.maxUpPct.toFixed(2)}%, worst ${anchor.maxDownPct.toFixed(2)}%.`);
-    } else text.push("No data loaded.");
+    } else text.push(bars.length ? "Data is loaded but nothing is visible: the chart has no size." : "No data loaded.");
     return {
       summary: text.join(" "),
       timeframe: this.tf,
@@ -533,7 +593,8 @@ export class ChartEngine implements Engine {
   private scalePrice(factor: number) {
     const r = this.manualRange ?? this.lastRange;
     const mid = (r.min + r.max) / 2;
-    const half = ((r.max - r.min) / 2) * factor;
+    // Never tighter than a ten-millionth of the price: below that, floats cannot tell ticks apart.
+    const half = Math.max(((r.max - r.min) / 2) * factor, Math.abs(mid) * 1e-7, Number.MIN_VALUE);
     this.manualRange = { min: mid - half, max: mid + half };
     this.invalidate();
   }
@@ -613,7 +674,8 @@ export class ChartEngine implements Engine {
       price: (y) => yToPrice(y, range, top, h),
       spacing: view.spacing,
       measure: this.measure,
-      decimals: this.decimals(bars[to]?.close ?? range.max),
+      // From the newest close, not the visible one: labels keep their precision while scrolling.
+      decimals: this.decimals(bars[bars.length - 1]?.close ?? range.max),
       pointer: this.pointer,
     };
   }
@@ -728,7 +790,7 @@ export class ChartEngine implements Engine {
       if (missing <= 0) continue;
       const x = ctx.x(i - 0.5);
       const bw = Math.max(6, ctx.spacing * 0.8);
-      out.push({ t: "hatch", x: x - bw / 2, y: 0, w: bw, h: ctx.plotHeight, stroke: this.theme.warn + "55", step: 5 });
+      out.push({ t: "hatch", x: x - bw / 2, y: 0, w: bw, h: ctx.plotHeight, stroke: this.theme.warn, alpha: 0.33, step: 5 });
       out.push({ t: "text", x, y: ctx.plotHeight - 6, text: `${missing} missing`, color: this.theme.warn, size: this.theme.fontSize - 1, align: "center", baseline: "bottom", bg: this.theme.background, pad: 2 });
     }
   }
@@ -738,7 +800,7 @@ export class ChartEngine implements Engine {
     let max = 0;
     for (let i = from; i <= to; i++) max = Math.max(max, bars[i].volume);
     if (max <= 0 || !this.base.hasVolume) return;
-    const top = ctx.plotHeight * (1 - VOLUME_FRACTION);
+    const top = ctx.plotHeight * (1 - this.volumeFraction());
     const hgt = ctx.plotHeight - top - 2;
     const bw = Math.max(1, Math.floor(ctx.spacing * 0.7));
     const up: number[] = [];
@@ -748,14 +810,13 @@ export class ChartEngine implements Engine {
       const h = (b.volume / max) * hgt;
       (b.close >= b.open ? up : down).push(Math.round(ctx.x(i) - bw / 2), ctx.plotHeight - 2 - h, bw, h);
     }
-    out.push({ t: "rects", fill: this.theme.up + "40", data: up });
-    out.push({ t: "rects", fill: this.theme.down + "40", data: down });
+    out.push({ t: "rects", fill: this.theme.up, alpha: 0.25, data: up });
+    out.push({ t: "rects", fill: this.theme.down, alpha: 0.25, data: down });
   }
 
   private drawCandles(ctx: OverlayContext, out: Prim[]) {
     const { bars, from, to, theme: th } = ctx;
     const bw = Math.max(1, Math.floor(ctx.spacing * 0.7) | 1);
-    const alpha = Math.round(th.provisionalAlpha * 255).toString(16).padStart(2, "0");
     // Four buckets: up/down × confirmed/provisional. Each becomes one batched draw.
     const bodies: number[][] = [[], [], [], []];
     const wicks: number[][] = [[], [], [], []];
@@ -776,10 +837,11 @@ export class ChartEngine implements Engine {
       // A bucket built from fewer base bars than it should hold: flag it, the candle is partial.
       if (b.coverage < 1) partial.push(x - 3, Math.round(ctx.y(b.high)) - 5, x + 3, Math.round(ctx.y(b.high)) - 5);
     }
-    const cols = [th.up, th.down, th.up + alpha, th.down + alpha];
     for (let k = 0; k < 4; k++) {
-      if (wicks[k].length) out.push({ t: "segments", stroke: cols[k], width: 1, data: wicks[k] });
-      if (bodies[k].length) out.push({ t: "rects", fill: cols[k], data: bodies[k] });
+      const colour = k % 2 === 0 ? th.up : th.down;
+      const alpha = k < 2 ? 1 : th.provisionalAlpha;
+      if (wicks[k].length) out.push({ t: "segments", stroke: colour, alpha, width: 1, data: wicks[k] });
+      if (bodies[k].length) out.push({ t: "rects", fill: colour, alpha, data: bodies[k] });
     }
     if (hollow.length) out.push({ t: "rects", fill: th.background, data: hollow });
     if (partial.length) out.push({ t: "segments", stroke: th.warn, width: 2, data: partial });
@@ -821,7 +883,7 @@ export class ChartEngine implements Engine {
 
     for (const o of this.overlays) o.overlay?.(ctx, out);
     // Measure to the hovered bar; when the pointer rests on the anchor itself, to the live bar.
-    const anchorIdx = this.anchor === null ? -1 : lowerBound(bars, Math.floor(this.anchor / this.tf) * this.tf);
+    const anchorIdx = this.anchor === null ? -1 : indexAtOrAfter(bars, Math.floor(this.anchor / this.tf) * this.tf);
     this.drawAnchor(ctx, out, inPlot && idx !== anchorIdx ? idx : bars.length - 1);
 
     if (inPlot && p) {
@@ -832,8 +894,6 @@ export class ChartEngine implements Engine {
       const price = ctx.price(p.y);
       out.push({ t: "text", x: w + 4, y: cy, text: formatPrice(price, ctx.decimals), color: th.onAccent, size: fs, align: "left", baseline: "middle", bg: th.labelBg, pad: 4 });
       if (bar) out.push({ t: "text", x: cx, y: ph + TIME_AXIS_H / 2, text: fullTime(bar.time, this.tf), color: th.onAccent, size: fs, align: "center", baseline: "middle", bg: th.labelBg, pad: 4 });
-      const info: CrosshairInfo = { x: p.x, y: p.y, price, bar, confirmed: bar?.confirmed, time: bar?.time };
-      this.emit("crosshair", info);
     }
     return out;
   }
@@ -855,7 +915,7 @@ export class ChartEngine implements Engine {
     const yb = ctx.y(m.toPrice);
     const col = m.change >= 0 ? th.up : th.down;
     out.push({ t: "clip", x: 0, y: 0, w, h: ph });
-    out.push({ t: "rect", x: Math.min(xa, xb), y: Math.min(ya, yb), w: Math.max(1, Math.abs(xb - xa)), h: Math.max(1, Math.abs(yb - ya)), fill: col + "22" });
+    out.push({ t: "rect", x: Math.min(xa, xb), y: Math.min(ya, yb), w: Math.max(1, Math.abs(xb - xa)), h: Math.max(1, Math.abs(yb - ya)), fill: col, fillAlpha: 0.13 });
     out.push({ t: "segments", stroke: th.accent, width: 1, data: [Math.round(xa) + 0.5, 0, Math.round(xa) + 0.5, ph] });
     out.push({ t: "segments", stroke: th.accent, width: 1, dash: [6, 4], data: [0, Math.round(ya) + 0.5, w, Math.round(ya) + 0.5] });
     out.push({ t: "polyline", stroke: col, width: 1.5, data: [xa, ya, xb, yb] });
@@ -872,7 +932,7 @@ export class ChartEngine implements Engine {
     let bx = xb + 12;
     if (bx + bw > w - 4) bx = xb - bw - 12;
     const by = Math.max(LEGEND_H + 4, Math.min(ph - bh - 4, yb - bh / 2));
-    out.push({ t: "rect", x: bx, y: by, w: bw, h: bh, fill: th.background + "ee", stroke: col, radius: 4 });
+    out.push({ t: "rect", x: bx, y: by, w: bw, h: bh, fill: th.background, fillAlpha: 0.93, stroke: col, radius: 2 });
     lines.forEach((l, i) => out.push({ t: "text", x: bx + 8, y: by + 6 + i * (fs + 6), text: l, color: i === 0 ? col : th.text, size: fs, weight: i === 0 ? 700 : 400, align: "left", baseline: "top" }));
     // % from anchor on the price axis at the pointer / target level.
     out.push({ t: "unclip" });
@@ -883,6 +943,7 @@ export class ChartEngine implements Engine {
   // ---------------------------------------------------------------- events
 
   on<K extends keyof ChartEvents>(event: K, cb: Listener<ChartEvents[K]>): () => void {
+    if (this.destroyed) return () => {};
     let set = this.listeners.get(event);
     if (!set) this.listeners.set(event, (set = new Set()));
     const s = set as Set<Listener<ChartEvents[K]>>;
@@ -902,6 +963,7 @@ export class ChartEngine implements Engine {
   }
 
   destroy() {
+    if (this.destroyed) return;
     this.destroyed = true;
     // Drop the data too, so a host that keeps a reference to the engine doesn't keep the bars alive.
     this.base.setHistory([]);
@@ -911,7 +973,11 @@ export class ChartEngine implements Engine {
   }
 }
 
-function lowerBound(bars: readonly { time: number }[], t: number) {
+/**
+ * Index of the first bar at or after `t`, clamped to the last bar. For placing things on screen;
+ * `Series.lowerBound` is the unclamped one, for insert positions.
+ */
+function indexAtOrAfter(bars: readonly { time: number }[], t: number) {
   let lo = 0;
   let hi = bars.length;
   while (lo < hi) {

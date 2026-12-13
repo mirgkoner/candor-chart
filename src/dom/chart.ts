@@ -13,10 +13,11 @@ export type ChartOptions = Omit<EngineOptions, "measureText"> & {
   /** Follow the container's size with a ResizeObserver. Default true. Set false and call resize(). */
   autoSize?: boolean;
   /**
-   * Who gets a vertical swipe on touch screens.
+   * Who gets a vertical swipe or a plain mouse wheel.
    * "chart" (default): the chart handles every gesture. Right for a full-screen chart.
-   * "page": vertical swipes scroll the page, horizontal ones pan the chart. Right for a chart
-   * embedded in an article, where a chart that swallows the scroll traps the reader.
+   * "page": vertical swipes and the wheel scroll the page; horizontal ones pan the chart, and
+   * ctrl + wheel or a pinch zooms. Right for a chart embedded in an article, where a chart that
+   * swallows the scroll traps the reader.
    */
   touchScroll?: "chart" | "page";
 };
@@ -49,7 +50,7 @@ export type Description = ReturnType<ChartEngine["describe"]>;
 
 export interface Chart {
   setHistory(bars: readonly Bar[]): void;
-  /** Merge older or backfilled bars; returns how many bars were added or replaced. */
+  /** Merge older or backfilled bars; returns how many bars filled a slot that had none. */
   mergeHistory(bars: readonly Bar[]): number;
   pushTick(tick: Tick): UpdateResult;
   pushBar(bar: Bar): UpdateResult;
@@ -238,11 +239,11 @@ export function createChart(container: HTMLElement, options: ChartOptions): Char
   // recovers: often enough to be useful, rarely enough not to be noise.
   let announced = "";
   function announce(): void {
-    const d = engine.describe();
-    const key = `${d.last?.time}|${d.feed.stale}|${d.timeframe}`;
+    const bars = engine.bars();
+    const key = `${bars[bars.length - 1]?.time}|${engine.isStale()}|${engine.getTimeframe()}`;
     if (key === announced) return;
     announced = key;
-    liveRegion.textContent = d.summary;
+    liveRegion.textContent = engine.describe().summary;
   }
   function startClock(): void {
     if (clock || destroyed) return;
@@ -387,6 +388,8 @@ export function createChart(container: HTMLElement, options: ChartOptions): Char
       }
       return;
     }
+    // The button went up somewhere we did not see (another window, a dialog): end the drag.
+    if (e.pointerType === "mouse" && e.buttons === 0) return release(e, true);
     tracked.x = p.x;
     tracked.y = p.y;
     if (pointers.size === 2) {
@@ -401,7 +404,8 @@ export function createChart(container: HTMLElement, options: ChartOptions): Char
       gesture.maxDist = Math.max(gesture.maxDist, d);
       if (gesture.maxDist > TAP_SLOP) gesture.tapCandidate = false;
       if (longPressTimer && d > TOUCH_SLOP) clearLongPress();
-      engine.pointerMove(p.x, p.y, e.buttons || 1);
+      // A finger that pans is not inspecting: no crosshair under it (that is the long press).
+      engine.pointerMove(p.x, p.y, e.buttons || 1, e.pointerType !== "touch");
     }
     schedule();
   });
@@ -421,7 +425,7 @@ export function createChart(container: HTMLElement, options: ChartOptions): Char
       if (dragging) engine.pointerUp();
       dragging = false;
       const isTap = !cancelled && gesture.tapCandidate && Math.hypot(p.x - gesture.x, p.y - gesture.y) <= TAP_SLOP;
-      if (isTap) engine.tap(gesture.x, gesture.y, e.shiftKey);
+      if (isTap) engine.tap(gesture.x, gesture.y);
       if (e.pointerType === "touch") {
         crosshairMode = false;
         if (isTap) {
@@ -455,6 +459,7 @@ export function createChart(container: HTMLElement, options: ChartOptions): Char
 
   listen(wrapper, "pointerup", (e: PointerEvent) => release(e, false));
   listen(wrapper, "pointercancel", (e: PointerEvent) => release(e, true));
+  listen(wrapper, "lostpointercapture", (e: PointerEvent) => release(e, true));
   listen(wrapper, "pointerleave", (e: PointerEvent) => {
     if (destroyed || e.pointerType === "touch" || pointers.size > 0) return;
     engine.pointerLeave();
@@ -467,6 +472,9 @@ export function createChart(container: HTMLElement, options: ChartOptions): Char
     "wheel",
     (e: WheelEvent) => {
       if (destroyed) return;
+      // Embedded in a scrolling page, a plain vertical wheel belongs to the page: zoom needs
+      // ctrl (also what a trackpad pinch sends), and horizontal scroll still pans.
+      if (touchScroll === "page" && !e.ctrlKey && Math.abs(e.deltaY) >= Math.abs(e.deltaX)) return;
       e.preventDefault();
       // Normalise line/page deltas (Firefox) to pixels.
       const k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? cssH || 800 : 1;

@@ -55,22 +55,28 @@ export function paint(
   for (const p of prims) {
     switch (p.t) {
       case "rects":
+        ctx.globalAlpha = p.alpha ?? 1;
         drawRects(ctx, p.data, p.fill, dpr);
+        ctx.globalAlpha = 1;
         break;
       case "segments":
+        ctx.globalAlpha = p.alpha ?? 1;
         drawSegments(ctx, p.data, p.stroke, p.width, p.dash, dpr);
+        ctx.globalAlpha = 1;
         break;
       case "polyline":
         drawPolyline(ctx, p, dpr);
         break;
       case "rect":
-        drawRect(ctx, p.x, p.y, p.w, p.h, p.fill, p.stroke, p.radius ?? 0, dpr);
+        drawRect(ctx, p.x, p.y, p.w, p.h, p.fill, p.fillAlpha ?? 1, p.stroke, p.radius ?? 0, dpr);
         break;
       case "text":
         drawText(ctx, p, dpr);
         break;
       case "hatch":
+        ctx.globalAlpha = p.alpha ?? 1;
         drawHatch(ctx, p.x, p.y, p.w, p.h, p.stroke, p.step, dpr);
+        ctx.globalAlpha = 1;
         break;
       case "clip": {
         ctx.save();
@@ -195,6 +201,7 @@ function drawRect(
   cw: number,
   ch: number,
   fill: string | undefined,
+  fillAlpha: number,
   stroke: string | undefined,
   radius: number,
   dpr: number,
@@ -205,8 +212,10 @@ function drawRect(
   const r = radius * dpr;
   if (fill) {
     ctx.fillStyle = fill;
+    ctx.globalAlpha = fillAlpha;
     roundRectPath(ctx, x, y, w, h, r);
     ctx.fill();
+    ctx.globalAlpha = 1;
   }
   if (stroke) {
     // A 1-device-px border inset by half a pixel lands exactly on the fill's edge pixels.
@@ -234,7 +243,7 @@ function drawText(ctx: CanvasRenderingContext2D, p: Extract<Prim, { t: "text" }>
     const bx = p.align === "left" ? p.x - pad : p.align === "right" ? p.x - tw - pad : p.x - bw / 2;
     const by = p.baseline === "top" ? p.y - pad : p.baseline === "bottom" ? p.y - p.size - pad : p.y - bh / 2;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    drawRect(ctx, bx, by, bw, bh, p.bg, undefined, 2, dpr);
+    drawRect(ctx, bx, by, bw, bh, p.bg, 1, undefined, 2, dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
   ctx.fillStyle = p.color;

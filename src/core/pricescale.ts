@@ -37,7 +37,14 @@ export function niceStep(range: number, target: number): number {
 export function ticks(r: PriceRange, target: number): { step: number; values: number[] } {
   const step = niceStep(r.max - r.min, target);
   const values: number[] = [];
-  for (let v = Math.ceil(r.min / step) * step; v <= r.max; v += step) values.push(+v.toPrecision(12));
+  // By index, with a hard cap: `v += step` stops advancing once step is below the float
+  // resolution of v, and a loop that never ends freezes the page.
+  const start = Math.ceil(r.min / step) * step;
+  for (let i = 0; i <= target * 4; i++) {
+    const v = start + i * step;
+    if (!(v <= r.max)) break;
+    values.push(+v.toPrecision(12));
+  }
   return { step, values };
 }
 

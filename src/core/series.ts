@@ -23,9 +23,13 @@ const RECENT_TICKS = 1024;
  * 3. A tick for a final bar is rejected as `late`: history is the truth for that bar.
  *    A late tick for a slot with no bar inserts a provisional bar (drawn as unconfirmed), so the
  *    result never depends on which bar received ticks first.
- *    Exception: the newest bar. History often includes the bar that is still forming, so ticks
- *    keep updating it and it goes back to provisional.
+ *    Exception: the forming bar. The newest bar a history load brings is usually still open, so
+ *    ticks keep updating it (also after newer bars exist) until a later load confirms it closed.
+ *    A tick older than the first bar of loaded history is `late`: history marks where data starts.
  * 4. A tick identical to a recent one (same seq, or same time and price) is rejected as `duplicate`.
+ *    Without `seq`, two real trades at the same time and price count once: send a seq if you can.
+ *    A seq that goes back while time goes forward means the source restarted its counter; the
+ *    duplicate window is cleared instead of rejecting fresh ticks.
  * 5. A tick that opens a bar more than one interval after the last bar records a gap. Gaps stay
  *    as explicit missing slots (`gaps()`), never filled with invented flat bars, until history
  *    fills them.
@@ -46,6 +50,11 @@ export class Series {
   private spans = new Map<Time, { first: TickKey; last: TickKey }>();
   private recent: string[] = [];
   private recentSet = new Set<string>();
+  /** Bar that the latest history load left open (see rule 3), or -1. */
+  private formingTime: Time = -1;
+  /** Tick with the greatest time seen, to notice a source that restarted its sequence. */
+  private newestTick: { time: number; seq: number } | null = null;
+  private _hasVolume = false;
   private _version = 0;
   private _structVersion = 0;
   readonly stats: FeedStats = { applied: 0, duplicates: 0, late: 0, invalid: 0, revised: 0, gapsDetected: 0, gapsFilled: 0 };
@@ -68,6 +77,13 @@ export class Series {
   }
   get length() {
     return this.bars.length;
+  }
+  /**
+   * True once any bar carried volume. Sticky until the next setHistory(), so a layout that
+   * depends on it (the volume pane) changes at most once and never while scrolling.
+   */
+  get hasVolume() {
+    return this._hasVolume;
   }
   at(i: number): Bar | undefined {
     return this.bars[i];
@@ -103,19 +119,19 @@ export class Series {
   }
 
   /**
-   * True once any bar carried volume. Sticky until the next setHistory(), so a layout that
-   * depends on it (the volume pane) changes at most once and never while scrolling.
+   * Replace everything with history. Bars are sorted, aligned and de-duplicated (last wins);
+   * malformed ones are dropped and counted in `stats.invalid`.
    */
-  hasVolume = false;
-
-  /** Replace everything with history. Bars are sorted, aligned and de-duplicated (last wins). */
   setHistory(history: readonly Bar[]) {
-    this.bars = normalize(history, this.interval);
-    this.hasVolume = this.bars.some((b) => b.volume > 0);
+    this.bars = this.normalize(history);
+    this._hasVolume = this.bars.some((b) => b.volume > 0);
     this.confirmed = new Set(this.bars.map((b) => b.time));
+    this.formingTime = this.last()?.time ?? -1;
     this.spans.clear();
     this.recent = [];
     this.recentSet.clear();
+    this.newestTick = null;
+    this.stats.gapsDetected += this.gaps().length;
     this._version++;
     this._structVersion++;
   }
@@ -126,9 +142,10 @@ export class Series {
    * Returns how many bars were inserted into missing slots.
    */
   mergeHistory(history: readonly Bar[]): number {
-    const incoming = normalize(history, this.interval);
+    const incoming = this.normalize(history);
     if (!incoming.length) return 0;
-    const gapsBefore = this.gaps().length;
+    const gapsBefore = this.gaps();
+    const newestBefore = this.last()?.time ?? -Infinity;
     // Both lists are sorted and unique: one linear pass, the incoming bar wins on equal times.
     const old = this.bars;
     const merged: Bar[] = [];
@@ -141,12 +158,20 @@ export class Series {
       merged.push(b);
       this.confirmed.add(b.time);
       this.spans.delete(b.time);
-      if (b.volume > 0) this.hasVolume = true;
+      if (b.volume > 0) this._hasVolume = true;
     }
     while (i < old.length) merged.push(old[i++]);
     this.bars = merged;
-    const filled = gapsBefore - this.gaps().length;
-    if (filled > 0) this.stats.gapsFilled += filled;
+    // A load that reaches the newest bar leaves that bar open; one that covers the previously
+    // open bar and stops short of the newest has confirmed it closed.
+    const newestIn = incoming[incoming.length - 1].time;
+    if (newestIn >= newestBefore) this.formingTime = newestIn;
+    else if (incoming.some((b) => b.time === this.formingTime)) this.formingTime = -1;
+    // A gap counts as filled only when every slot of it now has a bar.
+    const gapsAfter = this.gaps();
+    const filled = gapsBefore.filter((g) => !gapsAfter.some((a) => a.from <= g.to && a.to >= g.from)).length;
+    this.stats.gapsFilled += filled;
+    this.stats.gapsDetected += Math.max(0, gapsAfter.length - (gapsBefore.length - filled));
     this._version++;
     this._structVersion++;
     return inserted;
@@ -155,13 +180,16 @@ export class Series {
   /** Apply a full bar from a live source (some feeds push bars, not ticks). */
   applyBar(bar: Bar): UpdateResult {
     if (!validBar(bar)) return this.reject("invalid", `bad bar at ${bar?.time}`);
-    const t = align(bar.time, this.interval);
+    const b = clean(bar, align(bar.time, this.interval));
+    const t = b.time;
     const last = this.last();
-    if (bar.volume > 0) this.hasVolume = true;
-    if (!last || t > last.time) return this.append({ ...bar, time: t });
+    if (b.volume > 0) this._hasVolume = true;
+    if (!last || t > last.time) return this.append(b);
     if (t === last.time) {
-      this.bars[this.bars.length - 1] = { ...bar, time: t };
+      if (sameBar(last, b)) return this.reject("duplicate", `bar ${t} repeated`);
+      this.bars[this.bars.length - 1] = b;
       this.confirmed.delete(t);
+      this.spans.delete(t); // the bar replaces whatever ticks had built
       return this.applied({ kind: "replaced", index: this.bars.length - 1 });
     }
     return this.reject("late", `bar ${t} is older than the newest bar ${last.time}`);
@@ -169,16 +197,24 @@ export class Series {
 
   applyTick(tick: Tick): UpdateResult {
     if (!Number.isFinite(tick?.price) || !Number.isFinite(tick?.time) || tick.price <= 0)
-      return this.reject("invalid", `bad tick ${JSON.stringify(tick)}`);
+      return this.reject("invalid", `bad tick: time ${tick?.time}, price ${tick?.price}`);
 
+    if (tick.seq != null) {
+      const n = this.newestTick;
+      if (n && tick.time > n.time && tick.seq < n.seq) {
+        this.recent = [];
+        this.recentSet.clear();
+      }
+      if (!n || tick.time >= n.time) this.newestTick = { time: tick.time, seq: tick.seq };
+    }
     const key = tick.seq != null ? `s${tick.seq}` : `t${tick.time}:${tick.price}`;
     if (this.recentSet.has(key)) return this.reject("duplicate", key);
 
     const t = align(tick.time, this.interval);
     const k: TickKey = { t: tick.time, s: tick.seq ?? 0, p: tick.price };
     const last = this.last();
-    const vol = tick.volume ?? 0;
-    if (vol > 0) this.hasVolume = true;
+    const vol = volumeOf(tick.volume);
+    if (vol > 0) this._hasVolume = true;
     const fresh = (): Bar => ({ time: t, open: tick.price, high: tick.price, low: tick.price, close: tick.price, volume: vol });
 
     if (!last || t > last.time) {
@@ -189,9 +225,12 @@ export class Series {
 
     let i = this.indexOf(t);
     if (i < 0) {
-      // A late tick for a slot with no bar (inside a gap, or before the first bar). We insert a
-      // provisional bar so the result doesn't depend on arrival order; it is drawn as unconfirmed
-      // and history replaces it when it arrives.
+      if (t < this.bars[0].time && this.confirmed.has(this.bars[0].time)) {
+        return this.reject("late", `tick at ${tick.time} is older than the loaded history`);
+      }
+      // A late tick for a slot with no bar (inside a gap, or before the first tick-built bar).
+      // We insert a provisional bar so the result doesn't depend on arrival order; it is drawn
+      // as unconfirmed and history replaces it when it arrives.
       this.remember(key);
       i = this.lowerBound(t);
       this.bars.splice(i, 0, fresh());
@@ -200,7 +239,7 @@ export class Series {
       return this.applied({ kind: "inserted", index: i });
     }
     const isNewest = i === this.bars.length - 1;
-    if (!isNewest && this.confirmed.has(t)) {
+    if (this.confirmed.has(t) && t !== this.formingTime) {
       return this.reject("late", `tick at ${tick.time} belongs to bar ${t}, already final from history`);
     }
     this.remember(key);
@@ -221,7 +260,7 @@ export class Series {
     }
     this.setSpan(t, span);
     this.bars[i] = b;
-    // A tick touching a confirmed newest bar means it is still forming: back to provisional.
+    // A tick touching the bar history left open means it is still forming: back to provisional.
     this.confirmed.delete(t);
     if (isNewest) return this.applied({ kind: "updated", index: i });
     this.stats.revised++;
@@ -232,10 +271,22 @@ export class Series {
   /** Spans are only needed for provisional bars; bound them, forgetting the oldest first. */
   private setSpan(t: Time, span: { first: TickKey; last: TickKey }) {
     this.spans.set(t, span);
-    if (this.spans.size > MAX_SPANS) {
-      const oldest = [...this.spans.keys()].sort((a, b) => a - b).slice(0, this.spans.size - MAX_SPANS);
-      for (const o of oldest) this.spans.delete(o);
+    // A Map iterates in insertion order, which for a live stream is oldest bar first.
+    if (this.spans.size > MAX_SPANS) this.spans.delete(this.spans.keys().next().value!);
+  }
+
+  /** Sorted, aligned, unique (last wins). Malformed bars are dropped and counted, not hidden. */
+  private normalize(bars: readonly Bar[]): Bar[] {
+    const byTime = new Map<Time, Bar>();
+    for (const b of bars) {
+      if (!validBar(b)) {
+        this.stats.invalid++;
+        continue;
+      }
+      const t = align(b.time, this.interval);
+      byTime.set(t, clean(b, t));
     }
+    return [...byTime.values()].sort((a, b) => a.time - b.time);
   }
 
   /** Missing bar slots between consecutive bars. */
@@ -278,17 +329,15 @@ function validBar(b: Bar) {
   return (
     !!b &&
     [b.time, b.open, b.high, b.low, b.close].every(Number.isFinite) &&
+    b.low > 0 &&
     b.high >= Math.max(b.open, b.close, b.low) &&
     b.low <= Math.min(b.open, b.close)
   );
 }
 
-function normalize(bars: readonly Bar[], interval: number): Bar[] {
-  const m = new Map<Time, Bar>();
-  for (const b of bars) {
-    if (!validBar(b)) continue;
-    const t = align(b.time, interval);
-    m.set(t, { time: t, open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume ?? 0 });
-  }
-  return [...m.values()].sort((a, b) => a.time - b.time);
-}
+/** Missing, NaN or negative volume is zero: one bad field must not poison the bar. */
+const volumeOf = (v: number | undefined) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0);
+
+const clean = (b: Bar, time: Time): Bar => ({ time, open: b.open, high: b.high, low: b.low, close: b.close, volume: volumeOf(b.volume) });
+
+const sameBar = (a: Bar, b: Bar) => a.open === b.open && a.high === b.high && a.low === b.low && a.close === b.close && a.volume === b.volume;

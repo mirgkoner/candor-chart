@@ -57,6 +57,12 @@ export class BarStore {
     return added;
   }
 
+  /** Remove every bar newer than `time` (all of them for -Infinity). */
+  dropAfter(symbol: string, time: number) {
+    const a = this.data.get(symbol);
+    if (a) a.length = upperBound(a, time);
+  }
+
   /** Apply a live price to the forming bar. Ticks for already closed bars are ignored. */
   applyTick(symbol: string, time: number, price: number, volume = 0) {
     let a = this.data.get(symbol);

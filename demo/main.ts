@@ -275,7 +275,12 @@ feed.on("state", ({ state, retryInMs, code, attempt }) => {
   if (state === "waiting") log(`socket closed (${code}), retry #${attempt} in ${((retryInMs ?? 0) / 1000).toFixed(1)} s`, "warn");
   renderConn();
 });
-feed.on("hello", (m) => setSource(String(m.feed)));
+feed.on("hello", (m) => setSource((m.sources as Record<string, string> | undefined)?.[symbol] ?? String(m.feed)));
+feed.on("source", (m) => {
+  if (m.symbol !== symbol) return;
+  log(`${symbol}: prices are now ${m.source === "mock" ? "simulated" : "from Twelve Data"}; reloading history`, "warn");
+  void loadSymbol(symbol);
+});
 // Server chaos counters are per connection; keep a running total across reconnects.
 const chaosTotal = { dropped: 0, duplicated: 0, reordered: 0 };
 let chaosConn = { dropped: 0, duplicated: 0, reordered: 0 };

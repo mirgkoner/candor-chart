@@ -31,6 +31,8 @@ export interface FeedEvents {
   state: { state: FeedState; attempt: number; retryInMs?: number; code?: number };
   pong: { rttMs: number; clockOffsetMs: number; server: Record<string, unknown> };
   hello: Record<string, unknown>;
+  /** A symbol switched between real and simulated prices while we were subscribed. */
+  source: { symbol: string; source: string };
   error: { message: string };
 }
 
@@ -168,6 +170,7 @@ export class FeedClient {
         this.clockOffsetMs = m.srv - (Date.now() - this.rttMs / 2);
         this.emit("pong", { rttMs: this.rttMs, clockOffsetMs: this.clockOffsetMs, server: m.chaos ?? {} });
       } else if (m.type === "hello") this.emit("hello", m);
+      else if (m.type === "source") this.emit("source", { symbol: m.symbol, source: m.source });
       else if (m.type === "error") this.emit("error", { message: m.message });
     };
     ws.onclose = (ev) => this.down(ws, ev.code);
