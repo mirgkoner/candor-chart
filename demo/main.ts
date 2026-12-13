@@ -295,6 +295,7 @@ function applyTick(t: FeedTick) {
   if (r.kind === "appended") scheduleConfirm(untilNextConfirm());
   // A revision changes a wick or an older bar. It need not own the latest close.
   lastPrice = chart.describe().last?.close ?? null;
+  if (r.kind !== "revised") pulse();
   renderQuote();
 }
 
@@ -421,6 +422,34 @@ $("pin").addEventListener("click", () => {
   renderPin();
 });
 setInterval(renderPin, 500);
+
+// A short ring on the newest close for each accepted tick. CSS animates a DOM element, so the
+// chart does not repaint 25 frames per tick. The overlay only records where the close is drawn.
+let closeAt: { x: number; y: number } | null = null;
+chart.addOverlay({
+  above(ctx) {
+    const last = ctx.bars.length - 1;
+    closeAt = last >= ctx.from && last <= ctx.to ? { x: ctx.x(last), y: ctx.y(ctx.bars[last].close) } : null;
+    if (closeAt && (closeAt.y < ctx.priceTop || closeAt.y > ctx.priceTop + ctx.priceHeight)) closeAt = null;
+  },
+});
+const ring = document.createElement("span");
+ring.className = "pulse";
+ring.setAttribute("aria-hidden", "true");
+$("chart").append(ring);
+let lastPulse = 0;
+function pulse() {
+  const now = performance.now();
+  if (!closeAt || now - lastPulse < 350 || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  lastPulse = now;
+  requestAnimationFrame(() => {
+    if (!closeAt) return;
+    ring.style.transform = `translate(${closeAt.x}px, ${closeAt.y}px)`;
+    ring.classList.remove("on");
+    void ring.offsetWidth;
+    ring.classList.add("on");
+  });
+}
 
 // Thirty-second tour: three buttons that drive the same public API a host page would use.
 const tourSteps: Record<string, () => void> = {
