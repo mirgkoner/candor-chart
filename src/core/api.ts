@@ -53,6 +53,24 @@ export interface CrosshairInfo {
   time?: number;
 }
 
+/** What happened between the anchor bar and a target bar. Indexes are at the current timeframe. */
+export interface Measurement {
+  fromIndex: number;
+  toIndex: number;
+  fromTime: number;
+  toTime: number;
+  /** Close of the anchored base bar: the reference every percentage is relative to. */
+  fromPrice: number;
+  toPrice: number;
+  change: number;
+  changePct: number;
+  bars: number;
+  seconds: number;
+  /** Best and worst excursion inside the window, relative to the anchor price (MFE / MAE). */
+  maxUpPct: number;
+  maxDownPct: number;
+}
+
 export interface ChartEvents {
   /** Every applied or rejected live update. Rejections carry a reason; nothing is dropped silently. */
   update: UpdateResult;

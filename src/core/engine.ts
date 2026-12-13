@@ -1,74 +1,30 @@
 // The chart engine: state + layout. Takes data and gestures, produces a Scene.
 // No DOM, no timers, no globals; the platform layer decides when to call render().
+// What a frame looks like lives in draw.ts and draw-overlay.ts; this file decides what to show.
 
-import type { ChartEvents, CrosshairInfo, Engine, EngineOptions, Listener, Theme, ThemeInput } from "./api.js";
+import type { ChartEvents, CrosshairInfo, Engine, EngineOptions, Listener, Measurement, Theme, ThemeInput } from "./api.js";
 import type { Bar, FeedStats, Gap, Tick, UpdateResult } from "./types.js";
 import type { MeasureText, Prim, Scene } from "./scene.js";
 import { Series, align } from "./series.js";
 import { TimeframeView, type AggregatedBar } from "./aggregate.js";
 import * as ts from "./timescale.js";
-import { decimalsFor, formatPrice, padRange, priceDecimals, priceToY, ticks, yToPrice, type PriceRange } from "./pricescale.js";
-import { fullTime, intervalLabel, pickTimeStep, stepBucket, timeLabel } from "./timefmt.js";
+import { formatPrice, padRange, priceDecimals, priceToY, yToPrice, type PriceRange } from "./pricescale.js";
+import { fullTime, intervalLabel } from "./timefmt.js";
 import type { Overlay, OverlayContext } from "./overlay.js";
+import { resolveTheme } from "./theme.js";
+import { LEGEND_H, TIME_AXIS_H } from "./layout.js";
+import { drawAxes, drawBackToLive, drawCandles, drawGaps, drawGrid, drawLastPrice, drawLegendTitle, drawStaleNote, drawVolume, layoutPriceAxis, type HitRect } from "./draw.js";
+import { drawCrosshair, drawLegendValues, drawMeasurement } from "./draw-overlay.js";
 
-/**
- * "paper": the default. A light, print-like chart, because an embedded chart usually sits on a
- * light page. Direction is encoded by fill (rising hollow, falling solid) as well as hue, so
- * the chart reads in greyscale, in print, and for red-green colour-blind users.
- */
-export const PAPER: Theme = {
-  background: "#f6f3ea",
-  grid: "#e6e0d0",
-  text: "#1c1b18",
-  textMuted: "#7d776a",
-  up: "#1f7a4d",
-  down: "#c0341d",
-  hollowUp: true,
-  provisionalAlpha: 0.45,
-  crosshair: "#55504a",
-  axisBg: "#f6f3ea",
-  accent: "#1d3fbf",
-  warn: "#a66a00",
-  onAccent: "#fffdf7",
-  labelBg: "#1c1b18",
-  fontSize: 11,
-};
+export { PAPER, INK, THEMES, DEFAULT_THEME, resolveTheme } from "./theme.js";
 
-/** "ink": the dark counterpart, for terminals and dark pages. */
-export const INK: Theme = {
-  background: "#14130f",
-  grid: "#24221c",
-  text: "#e8e3d6",
-  textMuted: "#8a8475",
-  up: "#5fbf8f",
-  down: "#e8674f",
-  hollowUp: true,
-  provisionalAlpha: 0.5,
-  crosshair: "#a39d8e",
-  axisBg: "#14130f",
-  accent: "#8fa8ff",
-  warn: "#e0a83a",
-  onAccent: "#14130f",
-  labelBg: "#e8e3d6",
-  fontSize: 11,
-};
-
-export const THEMES = { paper: PAPER, ink: INK } as const;
-export const DEFAULT_THEME = PAPER;
-
-export function resolveTheme(t?: ThemeInput): Theme {
-  if (!t) return { ...DEFAULT_THEME };
-  if (typeof t === "string") return { ...THEMES[t] };
-  return { ...DEFAULT_THEME, ...t };
-}
-
-const TIME_AXIS_H = 26;
+/** Share of the plot height given to the volume pane, when the feed has volume. */
 const VOLUME_FRACTION = 0.16;
 /** Ask for older history when fewer than this many bars remain to the left of the plot. */
 const NEED_HISTORY_BARS = 20;
 /** Pixels of drag on the price axis before the scale becomes manual. */
 const PRICE_DRAG_SLOP = 3;
-const LEGEND_H = 22;
+/** Width of the price axis before any label has been measured. It only grows from here. */
 const MIN_AXIS_W = 56;
 
 type Region = "plot" | "price" | "time" | "none";
@@ -104,7 +60,7 @@ export class ChartEngine implements Engine {
   private lastCountdown = "";
   /** Bars that arrived while the user was looking at the past. */
   private newBarsWhileAway = 0;
-  private pill: { x: number; y: number; w: number; h: number } | null = null;
+  private pill: HitRect | null = null;
   /** Measurement anchor: bar open time at the current base data, or null. */
   private anchor: number | null = null;
   /** Anchor value before each of the last two taps, to undo them when they turn out to be a double-click. */
@@ -429,7 +385,7 @@ export class ChartEngine implements Engine {
   doubleClick(x: number, y: number) {
     const r = this.region(x, y);
     if (r === "price") this.manualRange = null;
-    else {
+    else if (r === "plot") {
       // The platform reports both clicks of a double-click as taps first. Undo what those taps
       // did to the anchor, then: clear an existing anchor, or jump back to live.
       // Only if both clicks landed on candles; otherwise the record belongs to older taps.
@@ -492,7 +448,7 @@ export class ChartEngine implements Engine {
   }
 
   /** Measurement from the anchor bar to bar `to` (index at the current timeframe). */
-  measureFrom(to: number) {
+  measureFrom(to: number): Measurement | null {
     const bars = this.bars();
     if (this.anchor === null || !bars.length) return null;
     const a = indexAtOrAfter(bars, Math.floor(this.anchor / this.tf) * this.tf);
@@ -520,7 +476,6 @@ export class ChartEngine implements Engine {
       changePct: ((target - ref) / ref) * 100,
       bars: hi - lo,
       seconds: Math.abs(bars[b].time - bars[a].time),
-      /** Best and worst excursion inside the window, relative to the anchor price (MFE / MAE). */
       maxUpPct: ((best - ref) / ref) * 100,
       maxDownPct: ((worst - ref) / ref) * 100,
     };
@@ -682,169 +637,38 @@ export class ChartEngine implements Engine {
 
   render(): Scene {
     const main: Prim[] = [];
-    const th = this.theme;
-    const fs = th.fontSize;
     if (!this.width || !this.height) return { main, overlay: [] };
 
     let ctx = this.context();
     // Price axis width: grow immediately, never shrink while the user is looking (no layout jumps).
-    const tk = ticks(ctx.range, Math.max(2, Math.floor(ctx.priceHeight / 48)));
-    const tickDec = Math.max(decimalsFor(tk.step), Math.min(ctx.decimals, 8));
-    const labelW = Math.max(...tk.values.map((v) => this.measure(formatPrice(v, tickDec), fs)), this.measure(formatPrice(ctx.range.max, ctx.decimals), fs));
-    const need = Math.ceil(labelW + 18);
-    if (need > this.axisW) {
-      this.axisW = need;
+    let axis = layoutPriceAxis(ctx);
+    if (axis.width > this.axisW) {
+      // A wider axis means a narrower plot, so fewer visible bars and maybe another range.
+      this.axisW = axis.width;
       ctx = this.context();
+      axis = layoutPriceAxis(ctx);
     }
-    const { bars, from, to, width: w } = ctx;
-    const ph = ctx.plotHeight;
+    const { bars, width: w, plotHeight: ph } = ctx;
 
-    // Grid + price labels.
-    const grid: number[] = [];
-    const priceLabels: Prim[] = [];
-    // The last-price label and the countdown under it own their strip of the axis: a tick label
-    // that would sit behind them is left out (its grid line stays).
-    const last = bars[bars.length - 1];
-    const lastY = last ? Math.max(11, Math.min(ph - 11, ctx.y(last.close))) : NaN;
-    for (const v of tk.values) {
-      const y = Math.round(ctx.y(v));
-      if (y < ctx.priceTop - 4 || y > ctx.priceTop + ctx.priceHeight + 4) continue;
-      grid.push(0, y, w, y);
-      if (y > lastY - fs - 6 && y < lastY + 2 * fs + 12) continue;
-      priceLabels.push({ t: "text", x: w + 8, y, text: formatPrice(v, tickDec), color: th.textMuted, size: fs, align: "left", baseline: "middle" });
-    }
-
-    // Time labels at step boundaries.
-    const timeLabels: Prim[] = [];
-    if (from <= to) {
-      const secPerPx = this.tf / ctx.spacing;
-      const step = pickTimeStep(secPerPx, 90, this.tf);
-      let prevBucket = from > 0 ? stepBucket(bars[from - 1].time, step) : NaN;
-      let lastX = -Infinity;
-      for (let i = from; i <= to; i++) {
-        const b = stepBucket(bars[i].time, step);
-        if (b !== prevBucket) {
-          const x = Math.round(ctx.x(i));
-          if (x - lastX > 60 && x > 20 && x < w - 20) {
-            const lab = timeLabel(bars[i].time);
-            grid.push(x, 0, x, ph);
-            timeLabels.push({ t: "text", x, y: ph + TIME_AXIS_H / 2, text: lab.text, color: lab.strong ? th.text : th.textMuted, size: fs, weight: lab.strong ? 600 : 400, align: "center", baseline: "middle" });
-            lastX = x;
-          }
-        }
-        prevBucket = b;
-      }
-    }
-    main.push({ t: "segments", stroke: th.grid, width: 1, data: grid });
-
+    const axisLabels = drawGrid(ctx, main, axis);
     main.push({ t: "clip", x: 0, y: 0, w, h: ph });
-    this.drawGaps(ctx, main);
+    drawGaps(ctx, main);
     for (const o of this.overlays) o.below?.(ctx, main);
-    this.drawVolume(ctx, main);
-    this.drawCandles(ctx, main);
+    drawVolume(ctx, main, this.volumeFraction());
+    drawCandles(ctx, main);
     for (const o of this.overlays) o.above?.(ctx, main);
     main.push({ t: "unclip" });
+    drawAxes(ctx, main, axisLabels);
 
-    // Axes.
-    main.push({ t: "segments", stroke: th.grid, width: 1, data: [w, 0, w, ph, 0, ph, w, ph] });
-    main.push(...priceLabels, ...timeLabels);
-    main.push({ t: "text", x: w + 6, y: ph + TIME_AXIS_H / 2, text: "UTC", color: th.textMuted, size: fs - 1, align: "left", baseline: "middle" });
-
-    // Last price marker on the axis. Grey when the feed is stale: the number may be old.
     const stale = this.isStale();
-    if (last) {
-      const y = ctx.y(last.close);
-      const col = stale ? th.textMuted : last.close >= last.open ? th.up : th.down;
-      const yy = lastY;
-      if (y >= 0 && y <= ph) main.push({ t: "segments", stroke: col, width: 1, dash: [2, 3], data: [0, Math.round(y), w, Math.round(y)] });
-      const arrow = y < 0 ? "▲ " : y > ph ? "▼ " : "";
-      main.push({ t: "text", x: w + 4, y: yy, text: arrow + formatPrice(last.close, ctx.decimals), color: th.onAccent, size: fs, weight: 600, align: "left", baseline: "middle", bg: col, pad: 4 });
-      const cd = this.countdown();
-      if (cd && !stale && y >= 0 && y <= ph) main.push({ t: "text", x: w + 4, y: yy + fs + 8, text: cd, color: th.textMuted, size: fs - 1, align: "left", baseline: "middle", bg: th.axisBg, pad: 3 });
-    }
-    if (stale) {
-      const secs = Math.floor(this.now - this.lastLiveAt);
-      main.push({ t: "text", x: w - 8, y: LEGEND_H + 12, text: `no data for ${secs}s`, color: th.warn, size: fs, weight: 600, align: "right", baseline: "middle", bg: th.background, pad: 4 });
-    }
-    this.pill = null;
-    if (this.newBarsWhileAway > 0 && !ts.isFollowingLive(this.view, w, bars.length)) {
-      const text = `${this.newBarsWhileAway} new bar${this.newBarsWhileAway > 1 ? "s" : ""} · back to live`;
-      const tw = this.measure(text, fs, 600) + 20;
-      this.pill = { x: w - tw - 10, y: ph - 34, w: tw, h: 24 };
-      main.push({ t: "rect", ...this.pill, fill: th.accent, radius: 12 });
-      main.push({ t: "text", x: this.pill.x + tw / 2, y: this.pill.y + 12, text, color: th.onAccent, size: fs, weight: 600, align: "center", baseline: "middle" });
-    }
-
-    // Legend: symbol-agnostic; the host shows the symbol. Timeframe + OHLC of hovered or last bar.
-    main.push({ t: "text", x: 8, y: 11, text: intervalLabel(this.tf), color: th.text, size: fs + 1, weight: 600, align: "left", baseline: "middle" });
-    if (this.manualRange) main.push({ t: "text", x: w - 8, y: 11, text: "manual scale · double-click the price axis for auto", color: th.textMuted, size: fs, align: "right", baseline: "middle" });
+    drawLastPrice(ctx, main, stale, this.countdown());
+    if (stale) drawStaleNote(ctx, main, Math.floor(this.now - this.lastLiveAt));
+    const away = this.newBarsWhileAway > 0 && !ts.isFollowingLive(this.view, w, bars.length);
+    this.pill = away ? drawBackToLive(ctx, main, this.newBarsWhileAway) : null;
+    drawLegendTitle(ctx, main, this.manualRange !== null);
 
     this.dirtyMain = false;
     return { main, overlay: this.renderOverlay(ctx) };
-  }
-
-  private drawGaps(ctx: OverlayContext, out: Prim[]) {
-    const { bars, from, to } = ctx;
-    for (let i = Math.max(1, from); i <= to; i++) {
-      const missing = Math.round((bars[i].time - bars[i - 1].time) / ctx.interval) - 1;
-      if (missing <= 0) continue;
-      const x = ctx.x(i - 0.5);
-      const bw = Math.max(6, ctx.spacing * 0.8);
-      out.push({ t: "hatch", x: x - bw / 2, y: 0, w: bw, h: ctx.plotHeight, stroke: this.theme.warn, alpha: 0.33, step: 5 });
-      out.push({ t: "text", x, y: ctx.plotHeight - 6, text: `${missing} missing`, color: this.theme.warn, size: this.theme.fontSize - 1, align: "center", baseline: "bottom", bg: this.theme.background, pad: 2 });
-    }
-  }
-
-  private drawVolume(ctx: OverlayContext, out: Prim[]) {
-    const { bars, from, to } = ctx;
-    let max = 0;
-    for (let i = from; i <= to; i++) max = Math.max(max, bars[i].volume);
-    if (max <= 0 || !this.base.hasVolume) return;
-    const top = ctx.plotHeight * (1 - this.volumeFraction());
-    const hgt = ctx.plotHeight - top - 2;
-    const bw = Math.max(1, Math.floor(ctx.spacing * 0.7));
-    const up: number[] = [];
-    const down: number[] = [];
-    for (let i = from; i <= to; i++) {
-      const b = bars[i];
-      const h = (b.volume / max) * hgt;
-      (b.close >= b.open ? up : down).push(Math.round(ctx.x(i) - bw / 2), ctx.plotHeight - 2 - h, bw, h);
-    }
-    out.push({ t: "rects", fill: this.theme.up, alpha: 0.25, data: up });
-    out.push({ t: "rects", fill: this.theme.down, alpha: 0.25, data: down });
-  }
-
-  private drawCandles(ctx: OverlayContext, out: Prim[]) {
-    const { bars, from, to, theme: th } = ctx;
-    const bw = Math.max(1, Math.floor(ctx.spacing * 0.7) | 1);
-    // Four buckets: up/down × confirmed/provisional. Each becomes one batched draw.
-    const bodies: number[][] = [[], [], [], []];
-    const wicks: number[][] = [[], [], [], []];
-    // Rising candles are hollow: the body is repainted with the background, 1px inset.
-    const hollow: number[] = [];
-    const partial: number[] = [];
-    for (let i = from; i <= to; i++) {
-      const b = bars[i];
-      const k = (b.close >= b.open ? 0 : 1) + (b.confirmed ? 0 : 2);
-      const x = Math.round(ctx.x(i));
-      const yo = ctx.y(b.open);
-      const yc = ctx.y(b.close);
-      const top = Math.round(Math.min(yo, yc));
-      const h = Math.max(1, Math.round(Math.abs(yc - yo)));
-      if (ctx.spacing >= 3) wicks[k].push(x, Math.round(ctx.y(b.high)), x, Math.round(ctx.y(b.low)));
-      bodies[k].push(x - (bw >> 1), top, bw, ctx.spacing >= 3 ? h : Math.max(1, Math.round(ctx.y(b.low) - ctx.y(b.high))));
-      if (th.hollowUp && b.close >= b.open && bw >= 3 && h >= 3) hollow.push(x - (bw >> 1) + 1, top + 1, bw - 2, h - 2);
-      // A bucket built from fewer base bars than it should hold: flag it, the candle is partial.
-      if (b.coverage < 1) partial.push(x - 3, Math.round(ctx.y(b.high)) - 5, x + 3, Math.round(ctx.y(b.high)) - 5);
-    }
-    for (let k = 0; k < 4; k++) {
-      const colour = k % 2 === 0 ? th.up : th.down;
-      const alpha = k < 2 ? 1 : th.provisionalAlpha;
-      if (wicks[k].length) out.push({ t: "segments", stroke: colour, alpha, width: 1, data: wicks[k] });
-      if (bodies[k].length) out.push({ t: "rects", fill: colour, alpha, data: bodies[k] });
-    }
-    if (hollow.length) out.push({ t: "rects", fill: th.background, data: hollow });
-    if (partial.length) out.push({ t: "segments", stroke: th.warn, width: 2, data: partial });
   }
 
   renderOverlay(ctxIn?: OverlayContext): Prim[] {
@@ -852,92 +676,23 @@ export class ChartEngine implements Engine {
     const out: Prim[] = [];
     if (!this.width || !this.height) return out;
     const ctx = ctxIn ?? this.context();
-    const th = this.theme;
-    const fs = th.fontSize;
     const { bars, width: w, plotHeight: ph } = ctx;
 
     // Legend values: hovered bar, else the newest one.
     const p = this.pointer;
-    const inPlot = !!p && p.x >= 0 && p.x < w && p.y >= 0 && p.y < ph;
-    const idx = inPlot ? Math.round(ts.xToIndex(p!.x, this.view, w)) : bars.length - 1;
+    const hover = p && p.x >= 0 && p.x < w && p.y >= 0 && p.y < ph ? p : null;
+    const idx = hover ? Math.round(ts.xToIndex(hover.x, this.view, w)) : bars.length - 1;
     const bar = bars[idx];
-    if (bar) {
-      const col = bar.close >= bar.open ? th.up : th.down;
-      const chg = ((bar.close - bar.open) / bar.open) * 100;
-      const f = (v: number) => formatPrice(v, ctx.decimals);
-      const ohl = [`O ${f(bar.open)}`, `H ${f(bar.high)}`, `L ${f(bar.low)}`];
-      const close = `C ${f(bar.close)}`;
-      const pct = `${chg >= 0 ? "+" : ""}${chg.toFixed(2)}%`;
-      const tag = bar.confirmed ? [] : ["unconfirmed"];
-      // Narrow plots drop detail before they let the legend run under the price axis.
-      const layouts = [[...ohl, close, pct, ...(bar.confirmed ? [] : ["live · unconfirmed"])], [...ohl, close, pct, ...tag], [close, pct, ...tag], [close, ...tag], [close]];
-      const x0 = 8 + this.measure(intervalLabel(this.tf), fs + 1, 600) + 12;
-      const widthOf = (parts: string[]) => parts.reduce((sum, s) => sum + this.measure(s, fs) + 10, 0);
-      const parts = layouts.find((l) => x0 + widthOf(l) <= w) ?? [];
-      let x = x0;
-      for (const s of parts) {
-        out.push({ t: "text", x, y: 11, text: s, color: s.includes("unconfirmed") ? th.textMuted : col, size: fs, align: "left", baseline: "middle" });
-        x += this.measure(s, fs) + 10;
-      }
-    }
+    if (bar) drawLegendValues(ctx, out, bar);
 
     for (const o of this.overlays) o.overlay?.(ctx, out);
     // Measure to the hovered bar; when the pointer rests on the anchor itself, to the live bar.
     const anchorIdx = this.anchor === null ? -1 : indexAtOrAfter(bars, Math.floor(this.anchor / this.tf) * this.tf);
-    this.drawAnchor(ctx, out, inPlot && idx !== anchorIdx ? idx : bars.length - 1);
+    const m = this.measureFrom(hover && idx !== anchorIdx ? idx : bars.length - 1);
+    if (m) drawMeasurement(ctx, out, m);
 
-    if (inPlot && p) {
-      // Snap the vertical line to the bar centre; keep the horizontal line on the pointer.
-      const cx = bar ? Math.round(ctx.x(idx)) + 0.5 : p.x;
-      const cy = Math.round(p.y) + 0.5;
-      out.push({ t: "segments", stroke: th.crosshair, width: 1, dash: [4, 4], data: [cx, 0, cx, ph, 0, cy, w, cy] });
-      const price = ctx.price(p.y);
-      out.push({ t: "text", x: w + 4, y: cy, text: formatPrice(price, ctx.decimals), color: th.onAccent, size: fs, align: "left", baseline: "middle", bg: th.labelBg, pad: 4 });
-      if (bar) out.push({ t: "text", x: cx, y: ph + TIME_AXIS_H / 2, text: fullTime(bar.time, this.tf), color: th.onAccent, size: fs, align: "center", baseline: "middle", bg: th.labelBg, pad: 4 });
-    }
+    if (hover) drawCrosshair(ctx, out, hover, idx);
     return out;
-  }
-
-  /**
-   * Persistent measurement from the anchor to the hovered bar (or to the live bar when not
-   * hovering). Updates with every tick, unlike a drag-to-measure that disappears on release.
-   */
-  private drawAnchor(ctx: OverlayContext, out: Prim[], toIdx: number) {
-    const m = this.measureFrom(toIdx);
-    if (!m) return;
-    const th = this.theme;
-    const fs = th.fontSize;
-    const w = ctx.width;
-    const ph = ctx.plotHeight;
-    const xa = ctx.x(m.fromIndex);
-    const xb = ctx.x(m.toIndex);
-    const ya = ctx.y(m.fromPrice);
-    const yb = ctx.y(m.toPrice);
-    const col = m.change >= 0 ? th.up : th.down;
-    out.push({ t: "clip", x: 0, y: 0, w, h: ph });
-    out.push({ t: "rect", x: Math.min(xa, xb), y: Math.min(ya, yb), w: Math.max(1, Math.abs(xb - xa)), h: Math.max(1, Math.abs(yb - ya)), fill: col, fillAlpha: 0.13 });
-    out.push({ t: "segments", stroke: th.accent, width: 1, data: [Math.round(xa) + 0.5, 0, Math.round(xa) + 0.5, ph] });
-    out.push({ t: "segments", stroke: th.accent, width: 1, dash: [6, 4], data: [0, Math.round(ya) + 0.5, w, Math.round(ya) + 0.5] });
-    out.push({ t: "polyline", stroke: col, width: 1.5, data: [xa, ya, xb, yb] });
-    out.push({ t: "text", x: xa + 4, y: ph - 8, text: `anchor ${fullTime(m.fromTime, this.tf)}`, color: th.accent, size: fs - 1, align: "left", baseline: "bottom", bg: th.background, pad: 2 });
-    const sign = (v: number) => (v >= 0 ? "+" : "") + v.toFixed(2) + "%";
-    const dur = m.seconds >= 86400 ? `${(m.seconds / 86400).toFixed(1)}d` : m.seconds >= 3600 ? `${(m.seconds / 3600).toFixed(1)}h` : `${Math.round(m.seconds / 60)}m`;
-    const lines = [
-      `${sign(m.changePct)}   ${m.change >= 0 ? "+" : ""}${formatPrice(m.change, ctx.decimals)}`,
-      `${m.bars} bars · ${dur}`,
-      `best ${sign(m.maxUpPct)} · worst ${sign(m.maxDownPct)}`,
-    ];
-    const bw = Math.max(...lines.map((l) => this.measure(l, fs))) + 16;
-    const bh = lines.length * (fs + 6) + 8;
-    let bx = xb + 12;
-    if (bx + bw > w - 4) bx = xb - bw - 12;
-    const by = Math.max(LEGEND_H + 4, Math.min(ph - bh - 4, yb - bh / 2));
-    out.push({ t: "rect", x: bx, y: by, w: bw, h: bh, fill: th.background, fillAlpha: 0.93, stroke: col, radius: 2 });
-    lines.forEach((l, i) => out.push({ t: "text", x: bx + 8, y: by + 6 + i * (fs + 6), text: l, color: i === 0 ? col : th.text, size: fs, weight: i === 0 ? 700 : 400, align: "left", baseline: "top" }));
-    // % from anchor on the price axis at the pointer / target level.
-    out.push({ t: "unclip" });
-    // Only when the target level is on screen: at the edges the last-price label lives there.
-    if (yb > 24 && yb < ph - 24) out.push({ t: "text", x: w + 4, y: yb + fs + 9, text: sign(m.changePct), color: th.onAccent, size: fs, align: "left", baseline: "middle", bg: col, pad: 4 });
   }
 
   // ---------------------------------------------------------------- events
